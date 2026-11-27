@@ -74,7 +74,34 @@ __all__ = [
     "RouterConfig",
     "train_router",
     "router_scores",
+    "candidate_pairs",
 ]
+
+
+def candidate_pairs(models, cluster_sizes, error_tol: float = 0.001) -> list[tuple[str, str]]:
+    """Every (small, large) pair of a pool for which a HybridLLM router can pay.
+
+    HybridLLM routes between a given small and large model. Applied to a pool,
+    so that the baseline is not tied to a pair of our choosing, a router is fitted
+    for every candidate pair and the pair and threshold are then selected on
+    training data within the budget. A candidate is two Pareto-efficient models
+    (:func:`cre_router.routing.pareto_prune`) where the small one costs less under
+    the fitted cost metric and is less accurate overall on training (accuracy
+    weighted by cluster size), so sending a query to the large one can pay. This
+    is our protocol for a pool; the paper itself starts from one pair.
+
+    ``models`` are :class:`cre_router.routing.ModelStats` with the cost metric
+    already chosen (``models_from_stats``); pairs are returned as model names,
+    in pool order of the small model.
+    """
+    from cre_router.routing import pareto_prune
+
+    efficient, _ = pareto_prune(models, error_tol)
+    total = sum(cluster_sizes.values())
+    accuracy = {m.name: sum(n * (1 - m.errors[c]) for c, n in cluster_sizes.items()) / total
+                for m in efficient}
+    cost = {m.name: m.cost_ms for m in efficient}
+    return [(a, b) for a in cost for b in cost if cost[a] < cost[b] and accuracy[a] < accuracy[b]]
 
 
 def match_prob(score_small: Sequence[float], score_large: Sequence[float],

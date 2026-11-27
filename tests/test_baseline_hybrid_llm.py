@@ -227,3 +227,24 @@ class TestRouterScoresLoading:
         router_scores("unused", [], config=RouterConfig())
         assert calls["kw"]["attn_implementation"] == RouterConfig().attn_implementation
         assert calls["device"] == "cuda"
+
+
+def test_candidate_pairs_are_pareto_models_where_the_cheaper_is_less_accurate():
+    from cre_router.baselines.hybrid_llm import candidate_pairs
+    from cre_router.routing import ModelStats
+    sizes = {"0": 50, "1": 50}
+    models = [ModelStats("E", 10.0, {"0": 0.6, "1": 0.6}),    # 40% accurate, cheapest
+              ModelStats("F", 14.0, {"0": 0.2, "1": 0.55}),   # 62.5%
+              ModelStats("S", 30.0, {"0": 0.1, "1": 0.1}),    # 90%
+              ModelStats("X", 40.0, {"0": 0.2, "1": 0.2})]    # dominated by S: never a candidate
+    assert candidate_pairs(models, sizes) == [("E", "F"), ("E", "S"), ("F", "S")]
+
+
+def test_a_cheaper_model_that_is_more_accurate_is_not_paired_as_small():
+    from cre_router.baselines.hybrid_llm import candidate_pairs
+    from cre_router.routing import ModelStats
+    sizes = {"0": 50, "1": 50}
+    # C is cheaper and more accurate overall than D, yet D is efficient (best in cluster 1):
+    # routing a query from C to D cannot pay on average, so (C, D) is not a candidate.
+    models = [ModelStats("C", 10.0, {"0": 0.1, "1": 0.5}), ModelStats("D", 20.0, {"0": 0.9, "1": 0.2})]
+    assert candidate_pairs(models, sizes) == []
