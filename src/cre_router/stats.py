@@ -45,7 +45,7 @@ from typing import Callable, Mapping
 
 from cre_router.evaluate import SCORER_VERSION, RunMeasurement, model_entry
 
-__all__ = ["measurements", "build_stats", "relabel", "load_clusters"]
+__all__ = ["measurements", "build_stats", "relabel", "load_clusters", "one_cluster"]
 
 
 def relabel(capture: Mapping[tuple[str, int], Mapping],
@@ -66,6 +66,40 @@ def relabel(capture: Mapping[tuple[str, int], Mapping],
     extra = set(clusters) - {q for q, _ in capture}
     if extra:
         raise ValueError(f"the clustering names {len(extra)} questions the capture does not hold")
+    return out
+
+
+#: The per-cluster fields of a stats model entry that :func:`one_cluster` averages.
+PER_CLUSTER_FIELDS = ("errors", "cluster_tpot_ms", "cluster_e2el_ms", "cluster_ttft_ms",
+                      "cluster_output_tokens")
+
+
+def one_cluster(stats: Mapping) -> dict:
+    """The same pool with clustering removed: every question in cluster ``"0"``.
+
+    Each per-cluster field becomes its cluster-size-weighted mean, which is the
+    mean over every training question, so these are the stats of the
+    no-clustering ablation (k = 1). They are computed from the stats themselves,
+    not re-measured from the captures, so a single model's cost here is exactly
+    the cost the clustered stats give it: a budget set from the clustered stats
+    (a rule point) admits the same model at k = 1. Re-measuring from captures
+    agrees to the stored precision only, which can put that model a rounding
+    error over such a budget. Any other per-cluster field is refused rather than
+    carried over unaveraged.
+    """
+    out = json.loads(json.dumps(stats))
+    n = {c: int(v) for c, v in stats["cluster_sizes"].items()}
+    total = sum(n.values())
+    for name, m in out["models"].items():
+        for key, value in m.items():
+            if key in PER_CLUSTER_FIELDS:
+                if set(value) != set(n):
+                    raise ValueError(f"{name}: {key} covers {sorted(value)}, the pool's clusters "
+                                     f"are {sorted(n)}")
+                m[key] = {"0": sum(value[c] * n[c] for c in n) / total}
+            elif isinstance(value, dict):
+                raise ValueError(f"{name}: per-cluster field {key!r} has no rule for one cluster")
+    out["cluster_sizes"] = {"0": total}
     return out
 
 

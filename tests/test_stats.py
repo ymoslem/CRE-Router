@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from cre_router.stats import build_stats, load_clusters, measurements, relabel
+from cre_router.stats import build_stats, load_clusters, measurements, one_cluster, relabel
 
 
 def capture(errors_by_cluster, runs=2, per_cluster=4, tpot=10.0):
@@ -122,6 +122,33 @@ def test_build_stats_with_a_clustering_counts_every_question_once():
     stats = build_stats({"models": {"A": "a"}}, {"a": one_batch()}.__getitem__, k1)
     assert stats["cluster_sizes"] == {"0": 8}
     assert stats["models"]["A"]["errors"] == {"0": pytest.approx(3 / 8)}
+
+
+def test_one_cluster_averages_each_field_by_cluster_size():
+    stats = {"cluster_sizes": {"0": 30, "1": 10},
+             "models": {"A": {"errors": {"0": 0.2, "1": 0.6}, "cluster_tpot_ms": {"0": 10.0, "1": 30.0},
+                              "vllm_version": "0.19.0"}}}
+    out = one_cluster(stats)
+    assert out["cluster_sizes"] == {"0": 40}
+    assert out["models"]["A"]["errors"] == {"0": pytest.approx(0.3)}
+    assert out["models"]["A"]["cluster_tpot_ms"] == {"0": pytest.approx(15.0)}
+    assert out["models"]["A"]["vllm_version"] == "0.19.0"
+    assert stats["cluster_sizes"] == {"0": 30, "1": 10}          # the input is not changed
+
+
+def test_one_cluster_matches_relabelling_the_capture():
+    stats = build_stats({"models": {"A": "a"}}, {"a": one_batch()}.__getitem__)
+    k1 = build_stats({"models": {"A": "a"}}, {"a": one_batch()}.__getitem__,
+                     {q: "0" for q, _ in one_batch()})
+    got = one_cluster(stats)["models"]["A"]
+    for key in ("errors", "cluster_tpot_ms"):
+        assert got[key]["0"] == pytest.approx(k1["models"]["A"][key]["0"], rel=1e-5)
+
+
+def test_one_cluster_refuses_an_unknown_per_cluster_field():
+    stats = {"cluster_sizes": {"0": 1}, "models": {"A": {"errors": {"0": 0.1}, "other": {"0": 1}}}}
+    with pytest.raises(ValueError, match="no rule for one cluster"):
+        one_cluster(stats)
 
 
 def test_per_cluster_captures_cannot_be_relabelled():
