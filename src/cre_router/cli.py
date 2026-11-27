@@ -170,6 +170,11 @@ def cmd_fit(args: argparse.Namespace) -> None:
     else:
         lam_text = f"{selection.lambda_star}"
     print(f"\nBudget B = {args.budget} ms {label}  ->  lambda* = {lam_text}")
+    if args.rule and args.selection == "sweep" and selection.region.assignment != point.region.assignment:
+        # Rule points are defined on the sweep's own regions; crossover ties add swapped
+        # routings the rules do not consider, and one of them can win at the rule's budget.
+        print(f"  note: the selection differs from the {point.name} routing because "
+              f"--crossover-tol adds swapped routings the rule does not consider")
     print(f"  assignment: {selection.region.assignment}")
     print(f"  training accuracy {selection.accuracy:.1%} at {selection.tpot_ms:.1f} ms {label}"
           + (f", eta {selection.eta * eta_scale:.3f} {eta_unit}"

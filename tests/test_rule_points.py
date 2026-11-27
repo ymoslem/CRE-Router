@@ -96,3 +96,16 @@ def test_the_k1_target_is_the_full_systems_strong_model_at_the_same_rule():
 def test_an_unknown_rule_is_refused():
     with pytest.raises(ValueError):
         rule_point_target(pool(), SIZES, "CPT(60%)")
+
+
+def test_cre_fit_rule_accepts_crossover_ties_and_reports_a_different_pick(tmp_path, capsys):
+    path = tmp_path / "stats.json"
+    path.write_text(json.dumps({"cluster_sizes": SIZES,
+                                "models": {m.name: {"tpot_ms": m.tpot_ms, "errors": m.errors}
+                                           for m in pool()}}))
+    main(["fit", "--stats", str(path), "--rule", "cpt50", "--crossover-tol", "auto"])
+    out = capsys.readouterr().out
+    assert "Rule CPT(50%)" in out
+    picked = out.split("assignment: ")[1].splitlines()[0]
+    # The note appears exactly when the pick is not the rule routing.
+    assert ("note: the selection differs" in out) == (picked != "{'0': 'F', '1': 'G'}")
