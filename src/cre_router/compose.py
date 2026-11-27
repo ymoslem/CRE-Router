@@ -48,13 +48,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 import numpy as np
 
 from cre_router.cascade import per_request_metrics
 
-__all__ = ["Routing", "Composition", "compose", "load_accept_probs"]
+__all__ = ["Routing", "Composition", "compose", "compose_training", "load_accept_probs"]
 
 #: Share of (question, run) rows whose output length must match between the
 #: accept probabilities and the capture they gate. The reported compositions
@@ -456,4 +456,71 @@ def _compose_per_model(routing: Routing, load: Callable[[str], Mapping],
             s1p_parts.append(s1)
             s12_parts.append(s1)
 
+    return _finish(s1_parts, s1p_parts, s12_parts, escalated, by_cluster, runs)
+
+
+def compose_training(assign: Mapping[str, str], gated: Iterable[str], strong: str | None,
+                     captures: Mapping[str, Mapping], probs: Mapping[tuple[str, int], Mapping],
+                     tau: float = 0.5, runs: int = 5) -> Composition:
+    """Stage 1 and Stage 1 + 2 of a routing on the training questions.
+
+    The training analogue of :func:`compose`, for a budget fixed before any test
+    result, such as FrugalGPT's (our routing's Stage 1 + 2 cost on training).
+    ``captures`` maps each model to its whole-training-set capture, every model
+    having answered every training question as one batch, so each request is
+    priced from its own model's capture. ``assign`` maps cluster to model,
+    ``gated`` names the gated clusters and ``strong`` the escalation target (see
+    :func:`cre_router.routing.stage2_plan`). An answer in a gated cluster is
+    escalated by :func:`escalates` on ``probs``, which must be held-out accept
+    probabilities for those very answers (out-of-fold estimator scores), checked
+    by output length. Several gated models answer the same training questions, so
+    ``probs`` must hold, for each question, the score of the model routed its
+    cluster only; another model's score for the question fails the length check.
+    An answer from efficient run ``r`` escalates to the strong
+    model's run ``r`` answer to the same question, as each strong batch on test
+    is served once and paired with its efficient run; there is no shared-batch
+    effect to price, since every capture here is one whole-set batch.
+    """
+    gated = set(gated)
+    if gated and strong is None:
+        raise ValueError("gated clusters need an escalation target")
+    if strong is not None and strong in {assign[c] for c in gated}:
+        raise ValueError("the strong model cannot be the efficient model of a gated cluster")
+    by_cluster: dict[str, list[str]] = {}
+    for model in sorted(set(assign.values()) | ({strong} if gated else set())):
+        if model not in captures:
+            raise ValueError(f"no training capture for {model}")
+    ref = captures[assign[sorted(assign)[0]]]
+    for (q, _r), row in ref.items():
+        by_cluster.setdefault(str(row["cluster"]), set()).add(q)
+    if set(by_cluster) != set(assign):
+        raise ValueError(f"the routing names clusters {sorted(assign)}, the captures hold "
+                         f"{sorted(by_cluster)}")
+    by_cluster = {c: sorted(by_cluster[c], key=lambda q: (len(q), q)) for c in sorted(assign)}
+
+    def col(g, r):
+        return {f: g[f][:, [r]] for f in g}
+
+    s1_parts, s1p_parts, s12_parts, escalated = [], [], [], {}
+    for c, qs in by_cluster.items():
+        tier = _grids(captures[assign[c]], qs, runs)
+        same = [col(tier, r) for r in range(runs)]
+        off = np.zeros((len(qs), runs), dtype=bool)
+        s1 = per_request_metrics(off, ~off, tier, same)
+        s1_parts.append(s1)
+        if c not in gated:
+            s1p_parts.append(s1)
+            s12_parts.append(s1)
+            continue
+        _check_pairing(probs, captures[assign[c]], qs, f"cluster {c}, {assign[c]}")
+        esc = np.zeros((len(qs), runs), dtype=bool)
+        for i, q in enumerate(qs):
+            for r in range(runs):
+                if (q, r) not in probs:
+                    raise ValueError(f"cluster {c}: question {q} run {r} has no accept probability")
+                esc[i, r] = escalates(probs[(q, r)]["p_accept"], tau)
+        strong_tier = _grids(captures[strong], qs, runs)
+        s1p_parts.append(per_request_metrics(~off, off, tier, same))
+        s12_parts.append(per_request_metrics(~off, esc, tier, [col(strong_tier, r) for r in range(runs)]))
+        escalated[c] = [int(esc[:, r].sum()) for r in range(runs)]
     return _finish(s1_parts, s1p_parts, s12_parts, escalated, by_cluster, runs)
