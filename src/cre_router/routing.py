@@ -835,6 +835,71 @@ def select_exhaustive(
                      accuracy=acc, tpot_ms=cost, eta=None)
 
 
+#: The rule points a results table reports, in order.
+RULE_POINTS = ("CPT(50%)", "CPT(80%)", "lambda = 0")
+
+
+@dataclass(frozen=True)
+class RulePoint:
+    """A routing chosen by a rule on the training sweep, and the budget it defines."""
+
+    name: str
+    region: Region
+    accuracy: float
+    #: System cost of the routing on training; the budget the other methods are
+    #: given at this rule point.
+    budget_ms: float
+
+
+def rule_points(
+    models: list[ModelStats],
+    cluster_sizes: dict[str, int | float],
+    error_tol: float = DEFAULT_ERROR_TOL,
+    cost_conditioning: str = DEFAULT_COST_CONDITIONING,
+) -> dict[str, RulePoint]:
+    """The routings a table reports, each fixed by a rule on the training sweep.
+
+    - ``CPT(f)``, for f = 50% and 80%: the cheapest routing region whose training
+      accuracy recovers the fraction f of the accuracy gap between the cheapest
+      Pareto-efficient model and the most accurate one, each serving every
+      cluster. It follows RouteLLM's call-performance threshold (Ong et al.,
+      ICLR 2025, Sec. 3.2): CPT(x%) is the least cost at which a router reaches a
+      performance gap recovered (PGR) of x%, PGR being the share of the gap between
+      the weak and the strong model that the router recovers. Here the weak model is
+      the cheapest Pareto-efficient one, the strong model the most accurate one, and
+      cost the measured TPOT or E2EL instead of the share of calls to the strong
+      model.
+    - ``lambda = 0``: the routing at lambda = 0, the most accurate one the sweep
+      reaches.
+
+    Regions are those of :func:`routing_regions` over the Pareto-efficient models,
+    ordered by system cost; costs and accuracies are :func:`system_metrics` on
+    training, so nothing here reads a test result. Each rule point's cost is the
+    budget at which the other selections (exhaustive search, k = 1, baselines) are
+    compared.
+    """
+    efficient, _ = pareto_prune(models, error_tol, cost_conditioning)
+    regions = routing_regions(efficient, error_tol, cost_conditioning)
+    if not regions:
+        raise ValueError("no routing regions: the pool is empty")
+    metrics = {id(r): system_metrics(efficient, r.assignment, cluster_sizes) for r in regions}
+    by_cost = sorted(regions, key=lambda r: metrics[id(r)][1])
+    single = {m.name: system_metrics(efficient, {c: m.name for c in cluster_sizes}, cluster_sizes)
+              for m in efficient}
+    low = min(single.values(), key=lambda v: v[1])[0]     # accuracy of the cheapest model
+    high = max(acc for acc, _ in single.values())         # accuracy of the most accurate one
+    points: dict[str, Region] = {}
+    for f in (0.5, 0.8):
+        target = low + f * (high - low)
+        hit = next((r for r in by_cost if metrics[id(r)][0] >= target), None)
+        if hit is None:
+            raise ValueError(f"no routing region recovers {f:.0%} of the accuracy gap")
+        points[f"CPT({int(f * 100)}%)"] = hit
+    points["lambda = 0"] = min(regions, key=lambda r: r.lam_min)
+    return {name: RulePoint(name, r, metrics[id(r)][0], metrics[id(r)][1])
+            for name, r in points.items()}
+
+
 def error_tol_from_stats(stats: dict) -> float:
     """Read the pool's error tolerance from a stats dict, or the default.
 

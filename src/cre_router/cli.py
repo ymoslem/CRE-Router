@@ -44,12 +44,16 @@ from cre_router.routing import (
     models_from_stats,
     pareto_prune,
     routing_regions,
+    rule_points,
     select_exhaustive,
     select_lambda,
     selection_margins,
     stage2_plan,
     system_metrics,
 )
+
+#: `cre fit --rule` names and the rule points they select (cre_router.routing.RULE_POINTS).
+RULES = {"cpt50": "CPT(50%)", "cpt80": "CPT(80%)", "lambda0": "lambda = 0"}
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -139,6 +143,11 @@ def cmd_fit(args: argparse.Namespace) -> None:
         print(row)
 
     crossover_tol = _crossover_tol(args.crossover_tol)
+    if args.rule:
+        point = rule_points(models, cluster_sizes, error_tol, args.cost_conditioning)[RULES[args.rule]]
+        args.budget = point.budget_ms
+        print(f"\nRule {point.name}: routing {point.region.assignment}, training accuracy "
+              f"{point.accuracy:.1%}; its training cost sets the budget")
     if args.selection == "exhaustive":
         # Every model, not only the Pareto-efficient ones: a model dominated within
         # the error tolerance can still be part of the most accurate routing.
@@ -621,8 +630,15 @@ def main(argv: list[str] | None = None) -> None:
 
     p = command("fit", "compute the routing table and lambda* from model stats")
     p.add_argument("--stats", required=True, help="JSON stats file (see configs/)")
-    p.add_argument("--budget", type=float, required=True,
-                   help="cost budget B in ms, in the units of --cost-metric")
+    budget = p.add_mutually_exclusive_group(required=True)
+    budget.add_argument("--budget", type=float,
+                        help="cost budget B in ms, in the units of --cost-metric")
+    budget.add_argument("--rule", choices=sorted(RULES),
+                        help="set the budget by a rule on the training sweep: 'cpt50' and 'cpt80' "
+                             "take the cheapest routing that recovers 50% or 80% of the accuracy "
+                             "gap between the cheapest Pareto model and the most accurate one "
+                             "(RouteLLM's CPT), 'lambda0' the routing at lambda = 0; the budget is "
+                             "that routing's training cost")
     p.add_argument("--error-tol", type=float, default=None,
                    help="within one cluster, models whose error is within this of the "
                         "best are tied and the cheaper is chosen; default reads 'error_tol' "
