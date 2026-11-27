@@ -248,3 +248,39 @@ def test_a_cheaper_model_that_is_more_accurate_is_not_paired_as_small():
     # routing a query from C to D cannot pay on average, so (C, D) is not a candidate.
     models = [ModelStats("C", 10.0, {"0": 0.1, "1": 0.5}), ModelStats("D", 20.0, {"0": 0.9, "1": 0.2})]
     assert candidate_pairs(models, sizes) == []
+
+
+def _cut_data():
+    # Four questions: router scores, small/large correctness and cost per question.
+    s = [0.9, 0.7, 0.4, 0.1]
+    acc_s, acc_l = [1, 1, 0, 0], [1, 1, 1, 1]
+    cost_s, cost_l = [1, 1, 1, 1], [5, 5, 5, 5]
+    return s, acc_s, acc_l, cost_s, cost_l
+
+
+def test_best_cut_sends_high_scores_to_the_small_model_within_the_budget():
+    from cre_router.baselines.hybrid_llm import best_cut
+    s, a_s, a_l, c_s, c_l = _cut_data()
+    # Budget 3 allows two small and two large (mean cost 3): the two high scores go small.
+    cut = best_cut(s, a_s, a_l, c_s, c_l, 3.0)
+    assert (cut.threshold, cut.accuracy, cut.cost) == (0.4, 1.0, 3.0)
+    # Budget 1 allows only all-small.
+    cut = best_cut(s, a_s, a_l, c_s, c_l, 1.0)
+    assert cut.accuracy == 0.5 and cut.cost == 1.0 and cut.threshold < min(s)
+    # Budget 5 also admits all-large, equally accurate: the cheaper cut wins.
+    assert best_cut(s, a_s, a_l, c_s, c_l, 5.0).cost == 3.0
+
+
+def test_best_cut_returns_none_when_nothing_fits():
+    from cre_router.baselines.hybrid_llm import best_cut
+    s, a_s, a_l, c_s, c_l = _cut_data()
+    assert best_cut(s, a_s, a_l, c_s, c_l, 0.5) is None
+
+
+def test_select_pair_takes_the_most_accurate_pair_within_the_budget():
+    from cre_router.baselines.hybrid_llm import select_pair
+    s, a_s, a_l, c_s, c_l = _cut_data()
+    worse = (s, [0, 0, 0, 0], [1, 1, 1, 0], c_s, c_l)
+    key, cut = select_pair({"worse": worse, "good": (s, a_s, a_l, c_s, c_l)}, 3.0)
+    assert key == "good" and cut.accuracy == 1.0
+    assert select_pair({"good": (s, a_s, a_l, c_s, c_l)}, 0.5) is None

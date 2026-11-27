@@ -75,6 +75,9 @@ __all__ = [
     "train_router",
     "router_scores",
     "candidate_pairs",
+    "Cut",
+    "best_cut",
+    "select_pair",
 ]
 
 
@@ -102,6 +105,67 @@ def candidate_pairs(models, cluster_sizes, error_tol: float = 0.001) -> list[tup
                 for m in efficient}
     cost = {m.name: m.cost_ms for m in efficient}
     return [(a, b) for a in cost for b in cost if cost[a] < cost[b] and accuracy[a] < accuracy[b]]
+
+
+@dataclass(frozen=True)
+class Cut:
+    """A router threshold and the training accuracy and cost it gives."""
+
+    threshold: float
+    accuracy: float
+    cost: float
+
+
+def best_cut(scores, acc_small, acc_large, cost_small, cost_large, budget: float) -> Cut | None:
+    """The most accurate threshold whose mean training cost is within ``budget``.
+
+    A query goes to the small model when its router score is above the threshold,
+    as in HybridLLM. Every distinct cut is tried, from below every score (all
+    small) to the largest score (all large). Accuracy and cost are means over the
+    questions of the chosen model's per-question values (e.g. correctness and
+    cost averaged over runs). Among cuts within the budget the most accurate wins,
+    and on a tie the cheaper. A cost that exceeds the budget only by floating-point
+    rounding (relative 1e-12) counts as within it. None when no cut fits, not even
+    all-small.
+
+    HybridLLM picks its threshold on held-out validation data to meet a cost
+    target (Ding et al., 2024, Sec. 4.5); pass held-out scores (e.g. cross-validated
+    ones) so the selection does not see a router's own training labels.
+    """
+    s = np.asarray(scores, dtype=float)
+    a_s, a_l, c_s, c_l = (np.asarray(x, dtype=float) for x in (acc_small, acc_large, cost_small, cost_large))
+    if not (len(s) == len(a_s) == len(a_l) == len(c_s) == len(c_l)) or len(s) == 0:
+        raise ValueError("scores, accuracies and costs must be non-empty and of one length")
+    best: Cut | None = None
+    for thr in np.unique(np.concatenate([[s.min() - 1.0], s])):
+        small = s > thr
+        acc = float(np.where(small, a_s, a_l).mean())
+        cost = float(np.where(small, c_s, c_l).mean())
+        if cost > budget * (1 + 1e-12):
+            continue
+        if (best is None or acc > best.accuracy + 1e-12
+                or (abs(acc - best.accuracy) <= 1e-12 and cost < best.cost)):
+            best = Cut(float(thr), acc, cost)
+    return best
+
+
+def select_pair(pairs: dict, budget: float) -> tuple[object, Cut] | None:
+    """The pair and threshold HybridLLM uses at a budget, over every candidate pair.
+
+    ``pairs`` maps a pair key to ``(scores, acc_small, acc_large, cost_small,
+    cost_large)`` on the selection questions. Each pair's :func:`best_cut` within
+    the budget is found; the most accurate wins, and on a tie the cheaper, then
+    the first in ``pairs`` order. None when no pair fits.
+    """
+    best = None
+    for key, values in pairs.items():
+        cut = best_cut(*values, budget)
+        if cut is None:
+            continue
+        if (best is None or cut.accuracy > best[1].accuracy + 1e-12
+                or (abs(cut.accuracy - best[1].accuracy) <= 1e-12 and cut.cost < best[1].cost)):
+            best = (key, cut)
+    return best
 
 
 def match_prob(score_small: Sequence[float], score_large: Sequence[float],
