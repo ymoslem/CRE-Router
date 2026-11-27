@@ -6,8 +6,9 @@ import json
 import pytest
 
 from cre_router.cli import main
-from cre_router.routing import (RULE_POINTS, ModelStats, routing_regions, rule_points,
-                                select_exhaustive, select_lambda, system_metrics)
+from cre_router.routing import (RULE_POINTS, ModelStats, routing_regions, rule_point_target,
+                                rule_points, select_exhaustive, select_lambda, stage2_plan,
+                                system_metrics)
 
 SIZES = {"0": 50, "1": 50}
 
@@ -79,3 +80,19 @@ def test_cre_fit_takes_a_budget_or_a_rule_not_both(tmp_path):
         main(["fit", "--stats", str(path), "--budget", "17", "--rule", "cpt50"])
     with pytest.raises(SystemExit):
         main(["fit", "--stats", str(path)])
+
+
+def test_the_k1_target_is_the_full_systems_strong_model_at_the_same_rule():
+    pts = rule_points(pool(), SIZES)
+    for name, p in pts.items():
+        want = stage2_plan(pool(), p.region.assignment, SIZES).target
+        assert rule_point_target(pool(), SIZES, name) == want
+    # F/G at CPT(50%) escalates to G, the more accurate model it uses; S/S at lambda = 0
+    # uses one model and gates nothing.
+    assert rule_point_target(pool(), SIZES, "CPT(50%)") == "G"
+    assert rule_point_target(pool(), SIZES, "lambda = 0") is None
+
+
+def test_an_unknown_rule_is_refused():
+    with pytest.raises(ValueError):
+        rule_point_target(pool(), SIZES, "CPT(60%)")

@@ -900,6 +900,29 @@ def rule_points(
             for name, r in points.items()}
 
 
+def rule_point_target(
+    models: list[ModelStats],
+    cluster_sizes: dict[str, int | float],
+    rule: str,
+    error_tol: float = DEFAULT_ERROR_TOL,
+    cost_conditioning: str = DEFAULT_COST_CONDITIONING,
+) -> str | None:
+    """The Stage 2 escalation target of the full system at a rule point.
+
+    The no-clustering ablation (k = 1) routes every question to one model, so it
+    has no strong model of its own. It escalates to the full system's strong model
+    at the same rule point (the target :func:`stage2_plan` gives the routing that
+    :func:`rule_points` selects), so the ablation differs from the system in its
+    clustering only. ``models`` and ``cluster_sizes`` are the full system's (its
+    own clustering); pass the result as ``escalate_to`` when planning the k = 1
+    routing's Stage 2. None when that routing gates nothing.
+    """
+    if rule not in RULE_POINTS:
+        raise ValueError(f"unknown rule {rule!r}; expected one of {RULE_POINTS}")
+    point = rule_points(models, cluster_sizes, error_tol, cost_conditioning)[rule]
+    return stage2_plan(models, point.region.assignment, cluster_sizes).target
+
+
 def error_tol_from_stats(stats: dict) -> float:
     """Read the pool's error tolerance from a stats dict, or the default.
 

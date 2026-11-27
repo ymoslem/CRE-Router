@@ -44,6 +44,7 @@ from cre_router.routing import (
     models_from_stats,
     pareto_prune,
     routing_regions,
+    rule_point_target,
     rule_points,
     select_exhaustive,
     select_lambda,
@@ -148,6 +149,11 @@ def cmd_fit(args: argparse.Namespace) -> None:
         args.budget = point.budget_ms
         print(f"\nRule {point.name}: routing {point.region.assignment}, training accuracy "
               f"{point.accuracy:.1%}; its training cost sets the budget")
+        target = rule_point_target(models, cluster_sizes, RULES[args.rule], error_tol,
+                                   args.cost_conditioning)
+        print(f"  Stage 2 target of this routing: {target or 'none (it gates nothing)'}. "
+              f"If these are the full system's stats, the k = 1 ablation at this rule "
+              f"escalates there (pass it as --escalate-to when fitting the k = 1 stats)")
     if args.selection == "exhaustive":
         # Every model, not only the Pareto-efficient ones: a model dominated within
         # the error tolerance can still be part of the most accurate routing.
