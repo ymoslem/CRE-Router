@@ -44,3 +44,30 @@ def test_mismatched_lengths_raise_before_any_training_starts():
     from cre_router.baselines.frugal_scorer import train_scorer
     with pytest.raises(ValueError, match="against"):
         train_scorer(["a", "b", "c"], [1, 0], out_dir="/tmp/never-written")
+
+
+def test_split_without_groups_is_their_row_split():
+    from sklearn.model_selection import train_test_split
+    from cre_router.baselines.frugal_scorer import split_rows
+    tr, va = split_rows(100, 0.55, 2024)
+    a, b = train_test_split(list(range(100)), test_size=0.55, random_state=2024)
+    assert (tr, va) == (list(a), list(b))
+
+
+def test_grouped_split_keeps_every_query_on_one_side():
+    import math
+    from cre_router.baselines.frugal_scorer import split_rows
+    groups = [f"q{i // 5}" for i in range(500)]      # 100 queries, 5 answers each
+    tr, va = split_rows(500, 0.55, 2024, groups)
+    assert sorted(tr + va) == list(range(500))
+    assert not {groups[i] for i in tr} & {groups[i] for i in va}
+    assert len({groups[i] for i in va}) == math.ceil(0.55 * 100)   # sklearn rounds the held-out side up
+
+
+def test_groups_must_match_rows():
+    import pytest
+    from cre_router.baselines.frugal_scorer import split_rows, train_scorer
+    with pytest.raises(ValueError):
+        split_rows(4, 0.5, 0, ["a", "b"])
+    with pytest.raises(ValueError):
+        train_scorer(["a", "b"], [0, 1], out_dir="/tmp/never-written", groups=["a"])

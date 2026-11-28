@@ -74,16 +74,42 @@ def scorer_input(question: str, answer: str) -> str:
     return f"{question} {answer}"
 
 
+def split_rows(n: int, val_fraction: float, seed: int,
+               groups: Sequence[str] | None = None) -> tuple[list[int], list[int]]:
+    """Row indices for fitting the scorer and for selecting its checkpoint.
+
+    Without ``groups`` this is their ``train_test_split`` over rows. With
+    ``groups`` (e.g. the query of each answer) whole groups go to one side, so
+    when a query has several sampled answers none of them can sit on both sides.
+    In their experiments each query has one answer per model, so splitting rows
+    is splitting queries; grouping keeps that meaning when a query has several.
+    """
+    from sklearn.model_selection import GroupShuffleSplit, train_test_split
+
+    idx = list(range(n))
+    if groups is None:
+        tr, va = train_test_split(idx, test_size=val_fraction, random_state=seed)
+        return list(tr), list(va)
+    if len(groups) != n:
+        raise ValueError(f"{len(groups)} groups against {n} rows")
+    gss = GroupShuffleSplit(n_splits=1, test_size=val_fraction, random_state=seed)
+    tr, va = next(gss.split(idx, groups=list(groups)))
+    return [int(i) for i in tr], [int(i) for i in va]
+
+
 def train_scorer(
     texts: Sequence[str],
     labels: Sequence[int],
     out_dir: str | Path,
     config: ScorerConfig | None = None,
+    groups: Sequence[str] | None = None,
 ):
     """Fit one stage's scorer on (query + answer) text with binary correctness.
 
     ``labels`` are 1 when the answer was correct and 0 otherwise, matching their
-    integer labels. Returns the directory the model was written to.
+    integer labels. ``groups``, one per row, keeps each group on one side of
+    the fit/checkpoint split (:func:`split_rows`). Returns the directory the
+    model was written to.
 
     Imports of transformers and torch happen here rather than at module import,
     so the cascade optimiser stays usable on a machine with neither.
@@ -95,9 +121,10 @@ def train_scorer(
         raise ValueError(f"{len(texts)} texts against {len(labels)} labels")
     if not set(int(v) for v in labels) <= {0, 1}:
         raise ValueError("labels must be 0 or 1; the head is two-class")
+    if groups is not None and len(groups) != len(texts):
+        raise ValueError(f"{len(groups)} groups against {len(texts)} texts")
 
     import numpy as _np
-    from sklearn.model_selection import train_test_split
     from transformers import (
         AutoModelForSequenceClassification,
         AutoTokenizer,
@@ -108,10 +135,9 @@ def train_scorer(
 
     out_dir = Path(out_dir)
     tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
-    tr_x, va_x, tr_y, va_y = train_test_split(
-        list(texts), [int(v) for v in labels],
-        test_size=cfg.val_fraction, random_state=cfg.seed,
-    )
+    tr_i, va_i = split_rows(len(texts), cfg.val_fraction, cfg.seed, groups)
+    tr_x, va_x = [texts[i] for i in tr_i], [texts[i] for i in va_i]
+    tr_y, va_y = [int(labels[i]) for i in tr_i], [int(labels[i]) for i in va_i]
 
     class _Dataset(torch.utils.data.Dataset):
         def __init__(self, xs, ys):
