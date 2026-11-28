@@ -109,3 +109,50 @@ def test_every_ordered_list_is_considered_not_just_cheapest_first():
                              good * 0.95 + (1 - good) * 0.05])      # informative
     fit = fit_cascade(correct, cost, score, budget=3.0, depth=2)
     assert fit.models[0] == 1
+
+
+def _grids(seed=0, n=200, pool=3):
+    rng = np.random.default_rng(seed)
+    correct = (rng.random((n, pool)) < 0.6).astype(float)
+    tpot = rng.uniform(5, 30, (n, pool))
+    tokens = rng.integers(2, 4000, (n, pool)).astype(float)
+    score = rng.random((n, pool))
+    return correct, tpot, tokens, score
+
+
+def test_tpot_cascade_cost_is_decode_time_over_delivered_tokens():
+    from cre_router.baselines.frugalgpt import _stage_matrices
+    correct, tpot, tokens, score = _grids()
+    _, C, _ = _stage_matrices(correct, tpot, score, (2, 0, 1), tokens)
+    q = 7
+    dec = [tpot[q, j] * (tokens[q, j] - 1) for j in (2, 0, 1)]
+    assert np.isclose(C[q, 0], tpot[q, 2])                         # one pass: its own TPOT
+    assert np.isclose(C[q, 1], (dec[0] + dec[1]) / (tokens[q, 0] - 1))
+    assert np.isclose(C[q, 2], sum(dec) / (tokens[q, 1] - 1))
+
+
+def test_tpot_rule_agrees_with_the_two_tier_router_accounting():
+    from cre_router.baselines.frugalgpt import _stage_matrices
+    from cre_router.cascade import per_request_metrics
+    correct, tpot, tokens, score = _grids(seed=3, n=50, pool=2)
+    _, C, _ = _stage_matrices(correct, tpot, score, (0, 1), tokens)
+    eff = {"correct": correct[:, [0]], "e2el": np.ones((50, 1)), "tokens": tokens[:, [0]], "tpot": tpot[:, [0]]}
+    strong = [{"correct": correct[:, [1]], "e2el": np.ones((50, 1)), "tokens": tokens[:, [1]], "tpot": tpot[:, [1]]}]
+    _, _, t_esc = per_request_metrics(np.ones((50, 1), bool), np.ones((50, 1), bool), eff, strong)
+    assert np.allclose(C[:, 1], t_esc[:, 0, 0])
+
+
+def test_without_tokens_costs_add_as_before():
+    from cre_router.baselines.frugalgpt import _stage_matrices
+    correct, tpot, tokens, score = _grids()
+    _, C, _ = _stage_matrices(correct, tpot, score, (1, 2), None)
+    assert np.allclose(C, np.cumsum(tpot[:, [1, 2]], axis=1))
+
+
+def test_a_tpot_fit_spends_within_budget_by_the_tpot_rule():
+    correct, tpot, tokens, score = _grids(seed=1, n=300, pool=3)
+    budget = float(np.median(tpot.mean(axis=0)))
+    fit = fit_cascade(correct, tpot, score, budget, depth=2, tokens=tokens)
+    _, cost, _ = apply_cascade(fit, correct, tpot, score, tokens=tokens)
+    assert cost.mean() <= budget * (1 + 1e-9)
+    assert np.isclose(cost.mean(), fit.cost)

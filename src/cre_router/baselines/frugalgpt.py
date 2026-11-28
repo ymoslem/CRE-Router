@@ -175,11 +175,23 @@ def optimise_thresholds(
 
 
 def _stage_matrices(
-    correct: np.ndarray, cost: np.ndarray, score: np.ndarray, order: tuple[int, ...]
+    correct: np.ndarray, cost: np.ndarray, score: np.ndarray, order: tuple[int, ...],
+    tokens: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Pool-wide arrays reduced to one ordered candidate list."""
+    """Pool-wide arrays reduced to one ordered candidate list.
+
+    ``C_mat[:, k]`` is what a query costs when stage ``k`` answers it. Without
+    ``tokens`` costs add up over the stages run (prices, E2EL). With ``tokens``,
+    ``cost`` is a time per output token (TPOT) and a query answered at stage ``k``
+    costs the decode time of every pass so far over the tokens it delivers, the
+    rule of :mod:`cre_router.baselines.cascade_n`; adding TPOTs would be wrong.
+    """
     L_mat = correct[:, order]
-    C_mat = np.cumsum(cost[:, order], axis=1)   # a query pays every stage it ran
+    if tokens is None:
+        C_mat = np.cumsum(cost[:, order], axis=1)   # a query pays every stage it ran
+    else:
+        n = np.maximum(np.asarray(tokens, dtype=float)[:, order] - 1.0, 1.0)
+        C_mat = np.cumsum(cost[:, order] * n, axis=1) / n
     d_mat = 1.0 - score[:, order]
     return L_mat, C_mat, d_mat
 
@@ -190,6 +202,7 @@ def fit_cascade(
     score: np.ndarray,
     budget: float,
     depth: int = 3,
+    tokens: np.ndarray | None = None,
 ) -> CascadeFit:
     """Search ordered model lists of length ``depth`` and fit each one's thresholds.
 
@@ -197,11 +210,16 @@ def fit_cascade(
     in {0, 1}, measured per-query cost, and the stage scorer's accept
     probability for that model's answer to that query.
 
+    ``tokens`` (queries, pool), given when ``cost`` is TPOT, makes a cascade's
+    cost the decode time of its passes over the delivered tokens
+    (:func:`_stage_matrices`); without it costs add, as API prices and E2EL do.
+
     Every ordered list is evaluated, per the released code. ``depth`` is fixed
     rather than searched, matching their experiments, which use a cascade length
     of 3 over a pool of 12.
     """
-    for name, arr in (("correct", correct), ("cost", cost), ("score", score)):
+    for name, arr in (("correct", correct), ("cost", cost), ("score", score),
+                      ("tokens", correct if tokens is None else np.asarray(tokens))):
         if arr.shape != correct.shape:
             raise ValueError(f"{name} has shape {arr.shape}, expected {correct.shape}")
     n_pool = correct.shape[1]
@@ -210,7 +228,7 @@ def fit_cascade(
 
     best: CascadeFit | None = None
     for order in itertools.permutations(range(n_pool), depth):
-        L_mat, C_mat, d_mat = _stage_matrices(correct, cost, score, order)
+        L_mat, C_mat, d_mat = _stage_matrices(correct, cost, score, order, tokens)
         acc, thresholds, quantiles = optimise_thresholds(L_mat, C_mat, d_mat, budget)
         if acc == -np.inf:
             continue
@@ -227,7 +245,8 @@ def fit_cascade(
 
 
 def apply_cascade(
-    fit: CascadeFit, correct: np.ndarray, cost: np.ndarray, score: np.ndarray
+    fit: CascadeFit, correct: np.ndarray, cost: np.ndarray, score: np.ndarray,
+    tokens: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run a fitted cascade on a split, returning per-query outcomes.
 
@@ -235,7 +254,7 @@ def apply_cascade(
     per query. Thresholds are the fitted ones, applied unchanged: refitting them
     on the split being reported would be fitting on test.
     """
-    L_mat, C_mat, d_mat = _stage_matrices(correct, cost, score, fit.models)
+    L_mat, C_mat, d_mat = _stage_matrices(correct, cost, score, fit.models, tokens)
     answered = _first_acceptance(d_mat, fit.thresholds)
     if not answered.any(axis=1).all():
         raise ValueError("a query was answered by no stage; the last threshold "
