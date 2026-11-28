@@ -284,3 +284,21 @@ def test_select_pair_takes_the_most_accurate_pair_within_the_budget():
     key, cut = select_pair({"worse": worse, "good": (s, a_s, a_l, c_s, c_l)}, 3.0)
     assert key == "good" and cut.accuracy == 1.0
     assert select_pair({"good": (s, a_s, a_l, c_s, c_l)}, 0.5) is None
+
+
+def test_train_router_refuses_groups_of_another_length():
+    import pytest
+    from cre_router.baselines.hybrid_llm import train_router
+    with pytest.raises(ValueError):
+        train_router(["a", "b"], [0.5, 0.5], out_dir="/tmp/never-written", groups=["a"])
+
+
+def test_router_split_without_groups_is_their_row_split():
+    from sklearn.model_selection import train_test_split
+    from cre_router.baselines.frugal_scorer import split_rows
+    from cre_router.baselines.hybrid_llm import RouterConfig
+    cfg = RouterConfig()
+    texts = [f"q{i}" for i in range(299)]
+    a, b, _, _ = train_test_split(texts, [0.0] * 299, test_size=cfg.val_fraction, random_state=cfg.seed)
+    tr, va = split_rows(299, cfg.val_fraction, cfg.seed)
+    assert ([texts[i] for i in tr], [texts[i] for i in va]) == (a, b)

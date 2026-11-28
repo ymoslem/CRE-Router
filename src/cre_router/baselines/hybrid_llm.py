@@ -318,7 +318,7 @@ class RouterConfig:
     attn_implementation: str = "eager"
 
 
-def train_router(texts, labels, out_dir, config: RouterConfig | None = None):
+def train_router(texts, labels, out_dir, config: RouterConfig | None = None, groups=None):
     """Fit one router on query text with SOFT labels in [0, 1].
 
     ``labels[i]`` is the probability that the small model is good enough for
@@ -329,6 +329,11 @@ def train_router(texts, labels, out_dir, config: RouterConfig | None = None):
 
     ``det`` labels are 0 or 1 and go through the same path unchanged, matching
     their code, where both variants share one loss with different targets.
+
+    ``groups``, one per query (e.g. its text), keeps each group on one side of the
+    train/validation split (:func:`cre_router.baselines.frugal_scorer.split_rows`),
+    so a question a dataset repeats under two ids cannot sit on both sides. Without
+    it the split is their row split.
     """
     cfg = config or RouterConfig()
     if len(texts) != len(labels):
@@ -336,12 +341,13 @@ def train_router(texts, labels, out_dir, config: RouterConfig | None = None):
     lab = np.asarray(labels, dtype=float)
     if lab.size and (lab.min() < 0.0 or lab.max() > 1.0):
         raise ValueError("labels are probabilities and must lie in [0, 1]")
+    if groups is not None and len(groups) != len(texts):
+        raise ValueError(f"{len(groups)} groups against {len(texts)} texts")
 
     from pathlib import Path as _Path
 
     import torch
     import torch.nn.functional as F
-    from sklearn.model_selection import train_test_split
     from transformers import (
         AutoModelForSequenceClassification,
         AutoTokenizer,
@@ -349,11 +355,13 @@ def train_router(texts, labels, out_dir, config: RouterConfig | None = None):
         TrainingArguments,
     )
 
+    from cre_router.baselines.frugal_scorer import split_rows
+
     out_dir = _Path(out_dir)
     tokenizer = AutoTokenizer.from_pretrained(cfg.base_model)
-    tr_x, va_x, tr_y, va_y = train_test_split(
-        list(texts), lab.tolist(), test_size=cfg.val_fraction,
-        random_state=cfg.seed)
+    tr_i, va_i = split_rows(len(texts), cfg.val_fraction, cfg.seed, groups)
+    tr_x, va_x = [texts[i] for i in tr_i], [texts[i] for i in va_i]
+    tr_y, va_y = [float(lab[i]) for i in tr_i], [float(lab[i]) for i in va_i]
 
     class _Dataset(torch.utils.data.Dataset):
         def __init__(self, xs, ys):
