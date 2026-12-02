@@ -658,11 +658,14 @@ def main(argv: list[str] | None = None) -> None:
     budget.add_argument("--budget", type=float,
                         help="cost budget B in ms, in the units of --cost-metric")
     budget.add_argument("--rule", type=_rule, metavar="{cpt<x>,lambda0}",
-                        help="set the budget by a rule on the training sweep: 'cpt<x>' (e.g. cpt50, "
-                             "cpt90) takes the cheapest routing that recovers x%% of the accuracy "
-                             "gap between the cheapest Pareto model and the most accurate one "
-                             "(RouteLLM's CPT), 'lambda0' the routing at lambda = 0; the budget is "
-                             "that routing's training cost")
+                        help="set the budget by a rule on the training sweep instead of --budget. "
+                             "'cpt<x>', for any 0 < x <= 100 (e.g. cpt50, cpt80, cpt90, cpt92.5): the "
+                             "cheapest routing that recovers x%% of the training-accuracy gap between "
+                             "the cheapest Pareto model and the most accurate one, each serving every "
+                             "cluster (RouteLLM's call-performance threshold, CPT). 'lambda0': the "
+                             "routing at lambda = 0, the most accurate the sweep reaches. The budget is "
+                             "that routing's training cost; the Stage 2 target of the routing is printed "
+                             "too, for --escalate-to of the k = 1 ablation")
     p.add_argument("--error-tol", type=float, default=None,
                    help="within one cluster, models whose error is within this of the "
                         "best are tied and the cheaper is chosen; default reads 'error_tol' "

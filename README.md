@@ -72,7 +72,7 @@ cre <command> --help
 |---|---|---|---|---|
 | `cre cluster` | Embeds training queries and fits k-means centroids (k chosen by Silhouette) | JSONL of training queries | `centroids.npy` and `router.json`; `train_assignments.jsonl` | `--k`, `--embedding-model` |
 | `cre evaluate` | Runs each model per cluster through vLLM's benchmark, scores answers, averages per-cluster error and TPOT. This is the slowest step; cost scales with model size, output length, and `--runs`, and it runs once per model. | dataset JSONL, a running vLLM server, fitted centroids | per-model entry in the stats JSON; raw runs under `results/` | `--runs`, `--concurrency`, `--save-generations`, `--artifacts` |
-| `cre fit` | Pareto-prunes the pool, sweeps $\lambda$, selects $\lambda^{\ast}$ under the cost budget, and plans Stage 2: the escalation target and the clusters to gate | stats JSON, budget B | routing table, $\lambda^{\ast}$ and the Stage 2 plan in `router.json`; prints which estimators to train next | `--budget` (required), `--cost-metric`, `--error-tol`, `--escalate-to`, `--selection`, `--output` |
+| `cre fit` | Pareto-prunes the pool, sweeps $\lambda$, selects $\lambda^{\ast}$ under the cost budget, and plans Stage 2: the escalation target and the clusters to gate | stats JSON, budget B or a rule point | routing table, $\lambda^{\ast}$ and the Stage 2 plan in `router.json`; prints which estimators to train next | `--budget` or `--rule` (one required), `--cost-metric`, `--error-tol`, `--escalate-to`, `--selection`, `--output` |
 | `cre qe-data` | Builds a gated model's estimator training data from its `cre evaluate` generations | the gated model's `*_generations.jsonl` on train and held-out questions | `train.jsonl` and `test.jsonl` for `cre qe-train` | `--train`, `--test`, `--out`, `--task` |
 | `cre qe-train` | Fine-tunes ModernBERT-base as the accept/escalate QE classifier | HF dataset of model outputs with correctness labels | QE classifier checkpoint | `--train-split`, `--eval-split`, `--learning-rate`, `--max-length` |
 | `cre qe-cascade` | Replays the trained QE over an efficient model's saved generations, composing per-cluster cascade accuracy and escalation counts | generations JSONL, the strong model's outcomes, a QE checkpoint | per-cluster cascade accuracy and escalations per run | `--clusters`, `--accept-threshold` |
@@ -151,6 +151,11 @@ without any GPU:
 ```bash
 cre fit --stats configs/aime_stats_1xA100_Sep2026.json --budget 30
 ```
+
+Instead of a budget in milliseconds, `--rule` sets it from the training sweep:
+`--rule cpt90` takes the cheapest routing that recovers 90% of the accuracy gap
+between the cheapest and the most accurate model (any share works, e.g. `cpt50`),
+and `--rule lambda0` the most accurate routing the sweep reaches.
 
 This prints the Pareto analysis, the $\lambda$ sweep (routing regions), and the
 $\lambda^{\ast}$ selection. Regenerating the stats from scratch instead, by clustering
