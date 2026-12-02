@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 #: Two per-cluster error rates closer than this are treated as indistinguishable
@@ -835,8 +837,37 @@ def select_exhaustive(
                      accuracy=acc, tpot_ms=cost, eta=None)
 
 
-#: The rule points a results table reports, in order.
-RULE_POINTS = ("CPT(50%)", "CPT(80%)", "lambda = 0")
+#: Shares of the accuracy gap at which the CPT rule points are taken, unless a caller
+#: passes its own (see :func:`rule_points`).
+CPT_FRACTIONS = (0.5, 0.8, 0.9)
+#: Name of the rule point at lambda = 0.
+LAMBDA_ZERO = "lambda = 0"
+
+
+def cpt_name(fraction: float) -> str:
+    """The rule point's name for a share of the gap: 0.9 gives ``CPT(90%)``."""
+    if not 0.0 < fraction <= 1.0:
+        raise ValueError(f"a CPT share must be in (0, 1], got {fraction}")
+    return f"CPT({fraction * 100:g}%)"
+
+
+def cpt_fraction(name: str) -> float:
+    """The share of the gap a ``CPT(x%)`` name stands for: ``CPT(90%)`` gives 0.9."""
+    m = re.fullmatch(r"CPT\((\d+(?:\.\d+)?)%\)", name)
+    if m is None:
+        raise ValueError(f"not a CPT rule point: {name!r}")
+    fraction = float(m.group(1)) / 100
+    cpt_name(fraction)                                   # checks the range
+    return fraction
+
+
+def rule_point_names(cpt_fractions: Sequence[float] = CPT_FRACTIONS) -> tuple[str, ...]:
+    """The rule points :func:`rule_points` returns for these shares, in order."""
+    return tuple(cpt_name(f) for f in sorted(cpt_fractions)) + (LAMBDA_ZERO,)
+
+
+#: The rule points a results table reports, in order (for the default shares).
+RULE_POINTS = rule_point_names()
 
 
 @dataclass(frozen=True)
@@ -856,10 +887,12 @@ def rule_points(
     cluster_sizes: dict[str, int | float],
     error_tol: float = DEFAULT_ERROR_TOL,
     cost_conditioning: str = DEFAULT_COST_CONDITIONING,
+    cpt_fractions: Sequence[float] = CPT_FRACTIONS,
 ) -> dict[str, RulePoint]:
     """The routings a table reports, each fixed by a rule on the training sweep.
 
-    - ``CPT(f)``, for f = 50% and 80%: the cheapest routing region whose training
+    - ``CPT(f)``, for each share f of ``cpt_fractions`` (default :data:`CPT_FRACTIONS`,
+      50%, 80% and 90%): the cheapest routing region whose training
       accuracy recovers the fraction f of the accuracy gap between the cheapest
       Pareto-efficient model and the most accurate one, each serving every
       cluster. It follows RouteLLM's call-performance threshold (Ong et al.,
@@ -889,13 +922,16 @@ def rule_points(
     low = min(single.values(), key=lambda v: v[1])[0]     # accuracy of the cheapest model
     high = max(acc for acc, _ in single.values())         # accuracy of the most accurate one
     points: dict[str, Region] = {}
-    for f in (0.5, 0.8):
+    for f in sorted(cpt_fractions):
+        name = cpt_name(f)
+        if name in points:
+            raise ValueError(f"share {f} given twice")
         target = low + f * (high - low)
         hit = next((r for r in by_cost if metrics[id(r)][0] >= target), None)
         if hit is None:
             raise ValueError(f"no routing region recovers {f:.0%} of the accuracy gap")
-        points[f"CPT({int(f * 100)}%)"] = hit
-    points["lambda = 0"] = min(regions, key=lambda r: r.lam_min)
+        points[name] = hit
+    points[LAMBDA_ZERO] = min(regions, key=lambda r: r.lam_min)
     return {name: RulePoint(name, r, metrics[id(r)][0], metrics[id(r)][1])
             for name, r in points.items()}
 
@@ -915,11 +951,11 @@ def rule_point_target(
     :func:`rule_points` selects), so the ablation differs from the system in its
     clustering only. ``models`` and ``cluster_sizes`` are the full system's (its
     own clustering); pass the result as ``escalate_to`` when planning the k = 1
-    routing's Stage 2. None when that routing gates nothing.
+    routing's Stage 2. None when that routing gates nothing. ``rule`` is ``lambda = 0``
+    or any ``CPT(x%)``.
     """
-    if rule not in RULE_POINTS:
-        raise ValueError(f"unknown rule {rule!r}; expected one of {RULE_POINTS}")
-    point = rule_points(models, cluster_sizes, error_tol, cost_conditioning)[rule]
+    fractions = () if rule == LAMBDA_ZERO else (cpt_fraction(rule),)
+    point = rule_points(models, cluster_sizes, error_tol, cost_conditioning, fractions)[rule]
     return stage2_plan(models, point.region.assignment, cluster_sizes).target
 
 

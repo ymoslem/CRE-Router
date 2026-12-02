@@ -6,7 +6,8 @@ import json
 import pytest
 
 from cre_router.cli import main
-from cre_router.routing import (RULE_POINTS, ModelStats, routing_regions, rule_point_target,
+from cre_router.routing import (CPT_FRACTIONS, RULE_POINTS, ModelStats, cpt_fraction, cpt_name,
+                                routing_regions, rule_point_names, rule_point_target,
                                 rule_points, select_exhaustive, select_lambda, stage2_plan,
                                 system_metrics)
 
@@ -94,8 +95,9 @@ def test_the_k1_target_is_the_full_systems_strong_model_at_the_same_rule():
 
 
 def test_an_unknown_rule_is_refused():
-    with pytest.raises(ValueError):
-        rule_point_target(pool(), SIZES, "CPT(60%)")
+    for rule in ("median", "CPT(60)", "CPT(0%)"):
+        with pytest.raises(ValueError):
+            rule_point_target(pool(), SIZES, rule)
 
 
 def test_cre_fit_rule_accepts_crossover_ties_and_reports_a_different_pick(tmp_path, capsys):
@@ -109,3 +111,57 @@ def test_cre_fit_rule_accepts_crossover_ties_and_reports_a_different_pick(tmp_pa
     picked = out.split("assignment: ")[1].splitlines()[0]
     # The note appears exactly when the pick is not the rule routing.
     assert ("note: the selection differs" in out) == (picked != "{'0': 'F', '1': 'G'}")
+
+
+def test_cpt90_is_the_cheapest_region_recovering_nine_tenths_of_the_gap():
+    pts = rule_points(pool(), SIZES)
+    regions = routing_regions(pool())
+    acc = {id(r): system_metrics(pool(), r.assignment, SIZES) for r in regions}
+    single = [system_metrics(pool(), {c: m.name for c in SIZES}, SIZES) for m in pool()]
+    low = min(single, key=lambda v: v[1])[0]
+    high = max(a for a, _ in single)
+    target = low + 0.9 * (high - low)
+    ok = [r for r in regions if acc[id(r)][0] >= target]
+    cheapest = min(ok, key=lambda r: acc[id(r)][1])
+    assert pts["CPT(90%)"].region.assignment == cheapest.assignment
+    # A higher share never selects a cheaper routing.
+    assert pts["CPT(90%)"].budget_ms >= pts["CPT(80%)"].budget_ms >= pts["CPT(50%)"].budget_ms
+
+
+def test_cpt_names_and_shares_round_trip():
+    for f in (0.5, 0.8, 0.9, 0.95, 0.29, 1.0):
+        assert cpt_fraction(cpt_name(f)) == pytest.approx(f)
+    assert cpt_name(0.9) == "CPT(90%)" and cpt_name(0.29) == "CPT(29%)" and cpt_name(0.925) == "CPT(92.5%)"
+    for bad in ("CPT(0%)", "CPT(101%)", "CPT(90)", "lambda = 0"):
+        with pytest.raises(ValueError):
+            cpt_fraction(bad)
+
+
+def test_the_shares_are_a_parameter_with_the_default_as_one_choice():
+    assert RULE_POINTS == rule_point_names(CPT_FRACTIONS)
+    default = rule_points(pool(), SIZES)
+    pts = rule_points(pool(), SIZES, cpt_fractions=(0.95, 0.5))
+    assert list(pts) == ["CPT(50%)", "CPT(95%)", "lambda = 0"]
+    assert pts["CPT(50%)"] == default["CPT(50%)"]
+    # 95% of the gap is 87.5%: F/S (85%) falls short, S/S (90%) is the cheapest above it.
+    assert pts["CPT(95%)"].region.assignment == {"0": "S", "1": "S"}
+    assert list(rule_points(pool(), SIZES, cpt_fractions=())) == ["lambda = 0"]
+
+
+def test_target_takes_any_cpt_share():
+    assert rule_point_target(pool(), SIZES, "CPT(95%)") == stage2_plan(
+        pool(), {"0": "S", "1": "S"}, SIZES).target
+    with pytest.raises(ValueError):
+        rule_point_target(pool(), SIZES, "CPT(80)")
+
+
+def test_cre_fit_rule_takes_any_cpt_share(tmp_path, capsys):
+    stats = {"cluster_sizes": SIZES,
+             "models": {m.name: {"tpot_ms": m.tpot_ms, "errors": m.errors} for m in pool()}}
+    f = tmp_path / "stats.json"
+    f.write_text(json.dumps(stats))
+    main(["fit", "--stats", str(f), "--rule", "cpt95"])
+    out = capsys.readouterr().out
+    assert "Rule CPT(95%)" in out and "Budget B = 30.0 ms" in out
+    with pytest.raises(SystemExit):
+        main(["fit", "--stats", str(f), "--rule", "cpt0"])

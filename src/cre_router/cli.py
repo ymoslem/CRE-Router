@@ -37,6 +37,9 @@ from cre_router.textutils import HelpFormatter
 from cre_router.routing import (
     COST_CONDITIONING,
     DEFAULT_COST_CONDITIONING,
+    LAMBDA_ZERO,
+    cpt_fraction,
+    cpt_name,
     crossover_gaps,
     error_tol_from_stats,
     is_tied,
@@ -53,8 +56,17 @@ from cre_router.routing import (
     system_metrics,
 )
 
-#: `cre fit --rule` names and the rule points they select (cre_router.routing.RULE_POINTS).
-RULES = {"cpt50": "CPT(50%)", "cpt80": "CPT(80%)", "lambda0": "lambda = 0"}
+
+def _rule(value: str) -> str:
+    """`cre fit --rule` value to the rule point it selects: 'cpt<x>' is CPT(x%), 'lambda0' lambda = 0."""
+    if value == "lambda0":
+        return LAMBDA_ZERO
+    if value.startswith("cpt"):
+        try:
+            return cpt_name(cpt_fraction(f"CPT({value[3:]}%)"))
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError(f"expected 'cpt<x>' with 0 < x <= 100, or 'lambda0'; got {value!r}")
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -145,11 +157,12 @@ def cmd_fit(args: argparse.Namespace) -> None:
 
     crossover_tol = _crossover_tol(args.crossover_tol)
     if args.rule:
-        point = rule_points(models, cluster_sizes, error_tol, args.cost_conditioning)[RULES[args.rule]]
+        fractions = () if args.rule == LAMBDA_ZERO else (cpt_fraction(args.rule),)
+        point = rule_points(models, cluster_sizes, error_tol, args.cost_conditioning, fractions)[args.rule]
         args.budget = point.budget_ms
         print(f"\nRule {point.name}: routing {point.region.assignment}, training accuracy "
               f"{point.accuracy:.1%}; its training cost sets the budget")
-        target = rule_point_target(models, cluster_sizes, RULES[args.rule], error_tol,
+        target = rule_point_target(models, cluster_sizes, args.rule, error_tol,
                                    args.cost_conditioning)
         print(f"  Stage 2 target of this routing: {target or 'none (it gates nothing)'}. "
               f"If these are the full system's stats, the k = 1 ablation at this rule "
@@ -644,9 +657,9 @@ def main(argv: list[str] | None = None) -> None:
     budget = p.add_mutually_exclusive_group(required=True)
     budget.add_argument("--budget", type=float,
                         help="cost budget B in ms, in the units of --cost-metric")
-    budget.add_argument("--rule", choices=sorted(RULES),
-                        help="set the budget by a rule on the training sweep: 'cpt50' and 'cpt80' "
-                             "take the cheapest routing that recovers 50% or 80% of the accuracy "
+    budget.add_argument("--rule", type=_rule, metavar="{cpt<x>,lambda0}",
+                        help="set the budget by a rule on the training sweep: 'cpt<x>' (e.g. cpt50, "
+                             "cpt90) takes the cheapest routing that recovers x%% of the accuracy "
                              "gap between the cheapest Pareto model and the most accurate one "
                              "(RouteLLM's CPT), 'lambda0' the routing at lambda = 0; the budget is "
                              "that routing's training cost")
