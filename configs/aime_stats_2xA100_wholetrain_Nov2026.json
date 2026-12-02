@@ -1,0 +1,64 @@
+{
+ "_note": "Per-cluster training statistics for the aime pool on 2 x A100 SXM 80 GB (tensor parallel 2), concurrency 32, vLLM 0.19.0, prefix caching off, each model at a pinned revision. Every model served the whole training split as one batch in a fixed random order, so each cluster's error and cost are the means of its own requests under the load of the whole set, the same load a deployed model carries. Replaces the per-cluster batches of aime_2xA100_Sep2026.",
+ "basis": "2 x A100 SXM 80 GB (tensor parallel 2), concurrency 32, whole training split as one batch, prefix caching off",
+ "vllm_version": "0.19.0",
+ "error_tol": 0.001,
+ "cluster_sizes": {
+  "0": 194,
+  "1": 405,
+  "2": 322
+ },
+ "models": {
+  "VibeThinker-1.5B": {
+   "errors": {
+    "0": 0.14433,
+    "1": 0.074568,
+    "2": 0.18323
+   },
+   "cluster_tpot_ms": {
+    "0": 8.068037,
+    "1": 8.02748,
+    "2": 8.049541
+   },
+   "cluster_ttft_ms": {
+    "0": 62.504327,
+    "1": 62.898875,
+    "2": 63.32245
+   },
+   "cluster_e2el_ms": {
+    "0": 105552.862302,
+    "1": 97517.156867,
+    "2": 127438.206372
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Qwen3-30B-A3B": {
+   "errors": {
+    "0": 0.052577,
+    "1": 0.02963,
+    "2": 0.096273
+   },
+   "cluster_tpot_ms": {
+    "0": 27.004258,
+    "1": 26.834409,
+    "2": 27.063474
+   },
+   "cluster_ttft_ms": {
+    "0": 145.838253,
+    "1": 144.694726,
+    "2": 150.507301
+   },
+   "cluster_e2el_ms": {
+    "0": 334960.880635,
+    "1": 332091.334734,
+    "2": 422288.548874
+   },
+   "vllm_version": "0.19.0"
+  }
+ },
+ "scorer_version": 3,
+ "built_from": {
+  "VibeThinker-1.5B": "cvb_train_aime2x_vibe",
+  "Qwen3-30B-A3B": "cvb_train_aime2x_q30b"
+ }
+}

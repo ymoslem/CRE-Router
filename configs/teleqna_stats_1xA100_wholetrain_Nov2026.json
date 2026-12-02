@@ -1,0 +1,95 @@
+{
+ "_note": "Per-cluster training statistics for the teleqna pool on 1 x A100 SXM 80 GB, concurrency 32, vLLM 0.19.0, prefix caching off, each model at a pinned revision. Every model served the whole training split as one batch in a fixed random order, so each cluster's error and cost are the means of its own requests under the load of the whole set, the same load a deployed model carries. Replaces the per-cluster batches of teleqna_1xA100_Oct2026.",
+ "basis": "1 x A100 SXM 80 GB, concurrency 32, whole training split as one batch, prefix caching off",
+ "vllm_version": "0.19.0",
+ "error_tol": 0.001,
+ "cluster_sizes": {
+  "0": 5211,
+  "1": 3789
+ },
+ "models": {
+  "Qwen3-4B": {
+   "errors": {
+    "0": 0.297601,
+    "1": 0.328952
+   },
+   "cluster_tpot_ms": {
+    "0": 10.640268,
+    "1": 10.642107
+   },
+   "cluster_ttft_ms": {
+    "0": 42.642184,
+    "1": 42.271652
+   },
+   "cluster_e2el_ms": {
+    "0": 454.082714,
+    "1": 496.781974
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E2B": {
+   "errors": {
+    "0": 0.337824,
+    "1": 0.391977
+   },
+   "cluster_tpot_ms": {
+    "0": 8.44919,
+    "1": 8.442373
+   },
+   "cluster_ttft_ms": {
+    "0": 36.503526,
+    "1": 36.313853
+   },
+   "cluster_e2el_ms": {
+    "0": 330.604307,
+    "1": 337.122283
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E4B": {
+   "errors": {
+    "0": 0.294761,
+    "1": 0.332119
+   },
+   "cluster_tpot_ms": {
+    "0": 13.690201,
+    "1": 13.68256
+   },
+   "cluster_ttft_ms": {
+    "0": 49.560999,
+    "1": 49.12947
+   },
+   "cluster_e2el_ms": {
+    "0": 526.230727,
+    "1": 560.319114
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-26B": {
+   "errors": {
+    "0": 0.230781,
+    "1": 0.256268
+   },
+   "cluster_tpot_ms": {
+    "0": 30.384656,
+    "1": 30.382836
+   },
+   "cluster_ttft_ms": {
+    "0": 98.895483,
+    "1": 98.528242
+   },
+   "cluster_e2el_ms": {
+    "0": 1463.158563,
+    "1": 1547.652483
+   },
+   "vllm_version": "0.19.0"
+  }
+ },
+ "scorer_version": 3,
+ "built_from": {
+  "Qwen3-4B": "cvb_train_tq1x_q4bi",
+  "Gemma4-E2B": "cvb_train_tq1x_e2b",
+  "Gemma4-E4B": "cvb_train_tq1x_e4b",
+  "Gemma4-26B": "cvb_train_tq1x_26b"
+ }
+}
