@@ -17,7 +17,8 @@ batches:
 
 - :func:`gap`, for two **different** systems, ours against a baseline. Their
   runs are separate batches, so each system's run axes are resampled on their
-  own. No run of one is tied to a run of the other.
+  own. No run of one is tied to a run of the other. :func:`gap_p` adds a
+  two-sided bootstrap p-value from the same draws, for borderline cases.
 - :func:`interval`, for **one** grid whose runs are shared, typically a
   difference computed cell by cell from the same batches: Stage 2 against
   Stage 1 of one system, or ours against always-strong priced on the very
@@ -36,7 +37,7 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["DRAWS", "SEED", "gap", "interval", "questions_only"]
+__all__ = ["DRAWS", "SEED", "gap", "gap_p", "interval", "questions_only"]
 
 DRAWS = 20000
 SEED = 0
@@ -49,14 +50,8 @@ def _check(grid: np.ndarray, name: str) -> np.ndarray:
     return grid
 
 
-def gap(a: np.ndarray, b: np.ndarray, draws: int = DRAWS, seed: int = SEED
-        ) -> tuple[float, float, float]:
-    """Mean of ``a`` minus ``b`` and its 95% interval, for two different systems.
-
-    ``a`` and ``b`` are (question, run, run) grids over the same questions in
-    the same order. Questions are resampled once for both; each system's two
-    run axes are resampled independently of the other system's.
-    """
+def _gap_draws(a: np.ndarray, b: np.ndarray, draws: int, seed: int) -> np.ndarray:
+    """Bootstrap draws of mean(``a``) - mean(``b``) for :func:`gap` and :func:`gap_p`."""
     a, b = _check(a, "a"), _check(b, "b")
     if a.shape[0] != b.shape[0]:
         raise ValueError(f"a has {a.shape[0]} questions, b has {b.shape[0]}")
@@ -75,8 +70,38 @@ def gap(a: np.ndarray, b: np.ndarray, draws: int = DRAWS, seed: int = SEED
         bs = rng.integers(0, b.shape[2], (n, b.shape[2]))[:, None, None, :]
         boot[lo:lo + n] = (a[qi, ar, as_].mean(axis=(1, 2, 3))
                            - b[qi, br, bs].mean(axis=(1, 2, 3)))
+    return boot
+
+
+def gap(a: np.ndarray, b: np.ndarray, draws: int = DRAWS, seed: int = SEED
+        ) -> tuple[float, float, float]:
+    """Mean of ``a`` minus ``b`` and its 95% interval, for two different systems.
+
+    ``a`` and ``b`` are (question, run, run) grids over the same questions in
+    the same order. Questions are resampled once for both; each system's two
+    run axes are resampled independently of the other system's.
+    """
+    boot = _gap_draws(a, b, draws, seed)
     lo_, hi_ = np.percentile(boot, [2.5, 97.5])
-    return float(a.mean() - b.mean()), float(lo_), float(hi_)
+    return float(np.mean(a) - np.mean(b)), float(lo_), float(hi_)
+
+
+def gap_p(a: np.ndarray, b: np.ndarray, draws: int = DRAWS, seed: int = SEED
+          ) -> tuple[float, float, float, float]:
+    """:func:`gap` with a two-sided bootstrap p-value for "no difference".
+
+    Returns the difference, the same 95% interval as :func:`gap` (the same draws)
+    and p = 2 min(share of draws <= 0, share of draws >= 0), capped at 1. It is
+    the smallest level at which the percentile interval would just exclude zero,
+    so the 95% interval excludes zero exactly when p < 0.05 (up to the resolution
+    of ``draws``). Draws equal to zero count on both sides, which keeps p from
+    understating a tie. Use it to report how close a borderline comparison is to
+    the threshold, not to change the threshold.
+    """
+    boot = _gap_draws(a, b, draws, seed)
+    lo_, hi_ = np.percentile(boot, [2.5, 97.5])
+    p = min(1.0, 2 * min(float(np.mean(boot <= 0)), float(np.mean(boot >= 0))))
+    return float(np.mean(a) - np.mean(b)), float(lo_), float(hi_), p
 
 
 def interval(grid: np.ndarray, draws: int = DRAWS, seed: int = SEED

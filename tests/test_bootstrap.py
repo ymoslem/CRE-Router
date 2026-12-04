@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from cre_router.bootstrap import gap, interval, questions_only
+from cre_router.bootstrap import gap, gap_p, interval, questions_only
 
 RNG = np.random.default_rng(0)
 
@@ -63,3 +63,23 @@ def test_shapes_are_checked():
         gap(np.zeros((10, 5, 5)), np.zeros((11, 5, 5)))
     with pytest.raises(ValueError, match="one value per question"):
         questions_only(np.zeros((10, 5)))
+
+
+def test_gap_p_uses_the_same_draws_as_gap():
+    a, b = RNG.random((80, 5, 1)), RNG.random((80, 5, 1))
+    assert gap_p(a, b)[:3] == gap(a, b)
+
+
+def test_gap_p_agrees_with_the_interval():
+    """The 95% interval excludes zero exactly when p < 0.05."""
+    for shift in (0.0, 0.02, 0.05, 0.1, 0.3):
+        a = RNG.random((150, 5, 1)) + shift
+        b = RNG.random((150, 5, 1))
+        _, lo, hi, p = gap_p(a, b)
+        assert 0.0 <= p <= 1.0
+        assert (lo > 0 or hi < 0) == (p < 0.05)
+
+
+def test_gap_p_of_identical_systems_is_one():
+    a = RNG.random((60, 5, 1))
+    assert gap_p(a, a)[3] == 1.0
