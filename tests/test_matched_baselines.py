@@ -105,12 +105,16 @@ def test_cross_validate_minimises_a_loss():
     assert rec.chosen_epoch == 2 and rec.means == pytest.approx([0.9, 0.4, 0.6])
 
 
+def test_fold_seed_is_the_estimators_training_seed():
+    assert FOLD_SEED == 42
+
+
 def test_cross_validate_uses_the_estimators_folds():
     groups = _groups()
     held = []
     cross_validate(groups, 5, FOLD_SEED, 1, lambda tr, va: (held.append(va) or ([1.0], [[0.0] * len(va)])),
                    lambda e: None, metric="f1")
-    fold = group_folds(groups, 5, 0)
+    fold = group_folds(groups, 5, 42)
     assert [sorted(h) for h in held] == [[i for i, f in enumerate(fold) if f == k] for k in range(5)]
 
 

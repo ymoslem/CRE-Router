@@ -53,9 +53,10 @@ MATCHED_SCORER_MAX_LENGTH = {"telemath": 4096, "aime": 4096, "teleqna": 512}
 #: cross-validation chooses the epoch from the same candidates for all three methods, and the
 #: learning-rate schedule spans the same length.
 MATCHED_EPOCHS = 10
-#: The fold seed of CRE-Router's estimators (`cre qe train --seed`), so with the same questions
-#: the baselines hold out the same folds.
-FOLD_SEED = 0
+#: The seed CRE-Router's estimators were trained with (`cre qe train --seed 42`, which also deals
+#: the folds; the command's own default is 0). With the same question strings as groups, the
+#: baselines then hold out the same folds as the estimators.
+FOLD_SEED = 42
 
 
 def matched_scorer_input(question: str, output: str, num_tokens: int, sep_token: str,
