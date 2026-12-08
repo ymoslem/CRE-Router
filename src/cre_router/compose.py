@@ -524,3 +524,29 @@ def compose_training(assign: Mapping[str, str], gated: Iterable[str], strong: st
         s12_parts.append(per_request_metrics(~off, esc, tier, [col(strong_tier, r) for r in range(runs)]))
         escalated[c] = [int(esc[:, r].sum()) for r in range(runs)]
     return _finish(s1_parts, s1p_parts, s12_parts, escalated, by_cluster, runs)
+
+
+def escalation_vs_random(efficient: np.ndarray, strong: np.ndarray, escalated: np.ndarray) -> np.ndarray:
+    """What the estimator's escalations add over random ones at the same rate, per question and run.
+
+    ``efficient`` and ``escalated`` are (gated question, run) grids: the efficient model's correctness
+    and whether Stage 2 escalated that answer. ``strong`` is the strong model's correctness on each
+    gated question, (question,) or (question, run). Random escalation sends each gated question to
+    the strong model with probability equal to that run's escalation rate, so its expected accuracy
+    on a question is ``(1 - f) * efficient + f * strong``; the estimator's is ``efficient`` where it
+    keeps the answer and ``strong`` where it escalates. Their difference is
+    ``(escalated - f) * (strong - efficient)``. Its mean over every reported question (ungated ones
+    add zero) is the accuracy the estimator adds over random escalation, and the grid can be passed
+    to ``cre_router.bootstrap.interval`` with the run axis kept.
+    """
+    eff = np.asarray(efficient, dtype=float)
+    esc = np.asarray(escalated, dtype=float)
+    st = np.asarray(strong, dtype=float)
+    if st.ndim == 1:
+        st = st[:, None]
+    if eff.shape != esc.shape or st.shape[0] != eff.shape[0]:
+        raise ValueError(f"grids disagree: efficient {eff.shape}, escalated {esc.shape}, strong {st.shape}")
+    if eff.size == 0:
+        raise ValueError("no gated question")
+    rate = esc.mean(axis=0)
+    return (esc - rate) * (st - eff)
