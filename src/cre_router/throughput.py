@@ -30,7 +30,7 @@ from __future__ import annotations
 import bisect
 from dataclasses import dataclass
 
-__all__ = ["Throughput", "measure"]
+__all__ = ["Throughput", "measure", "TokenTime", "token_time", "reprice"]
 
 
 @dataclass(frozen=True)
@@ -102,3 +102,63 @@ def measure(detail: dict, cap: int) -> Throughput:
     span = max(_finish_times(detail)) - min(detail["start_times"])
     return Throughput(whole_run=whole, full_load=tokens / seconds,
                       full_load_share=seconds / span if span > 0 else 1.0)
+
+
+@dataclass(frozen=True)
+class TokenTime:
+    """Mean time between consecutive output tokens of one served batch, over the
+    whole run and while every slot was busy.
+
+    The ratio ``full_load_ms / whole_run_ms`` prices the batch at full load: a
+    batch whose tokens came out faster during its drain than at full load has a
+    ratio above 1. ``full_load_ms`` is ``None`` when the batch never had every
+    slot busy, for instance a batch smaller than the concurrency limit.
+    """
+
+    #: Mean inter-token gap over every output token of the run, in ms.
+    whole_run_ms: float
+    #: Mean inter-token gap over the tokens emitted while every slot was busy, in ms.
+    full_load_ms: float | None
+    #: Share of the run's inter-token gaps that ended while every slot was busy.
+    full_load_token_share: float
+
+
+def token_time(detail: dict, cap: int) -> TokenTime:
+    """Whole-run and full-load inter-token time of one served batch.
+
+    ``detail`` and ``cap`` are as for :func:`measure`. A gap counts towards full
+    load when the token it ends is emitted inside a full-load window.
+    """
+    if cap < 1:
+        raise ValueError(f"cap must be at least 1, got {cap}")
+    windows = _full_windows(detail, cap) if len(detail["start_times"]) >= cap else []
+    starts = [a for a, _ in windows]
+    total = full = 0.0
+    n_total = n_full = 0
+    for start, ttft, itl in zip(detail["start_times"], detail["ttfts"], detail["itls"]):
+        time = start + ttft
+        for gap in itl:
+            time += gap
+            total += gap
+            n_total += 1
+            i = bisect.bisect_right(starts, time) - 1
+            if i >= 0 and time <= windows[i][1]:
+                full += gap
+                n_full += 1
+    if n_total == 0:
+        raise ValueError("the batch has no inter-token gaps")
+    return TokenTime(whole_run_ms=1000 * total / n_total,
+                     full_load_ms=1000 * full / n_full if n_full else None,
+                     full_load_token_share=n_full / n_total)
+
+
+def reprice(tpot_ms: float, e2el_s: float, ttft_s: float, scale: float) -> tuple[float, float]:
+    """A request's TPOT and E2EL with its decoding time scaled by ``scale``.
+
+    TPOT scales with the inter-token time; E2EL keeps the time to first token
+    and scales the rest. Use ``scale = full_load_ms / whole_run_ms`` of the
+    request's batch to price it at full load.
+    """
+    if scale <= 0:
+        raise ValueError(f"scale must be positive, got {scale}")
+    return tpot_ms * scale, ttft_s + (e2el_s - ttft_s) * scale
