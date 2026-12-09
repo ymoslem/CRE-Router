@@ -39,7 +39,7 @@ class RouterArtifacts:
     cost_conditioning: str = "model"
     # How the routing was chosen from the candidates: "sweep" (Eq. 4, the routing
     # regions of the lambda sweep) or "exhaustive" (every assignment searched).
-    # Absent from artifacts written before this was recorded, hence the default.
+    # Artifacts from earlier versions lack this field, hence the default.
     selection: str = "sweep"
     # The Stage 2 plan ``cre fit`` derives from the routing (``stage2_plan``): the
     # model rejected answers escalate to, and each gated cluster with the Stage 1

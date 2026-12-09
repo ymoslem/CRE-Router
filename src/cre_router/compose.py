@@ -465,7 +465,7 @@ def compose_training(assign: Mapping[str, str], gated: Iterable[str], strong: st
     """Stage 1 and Stage 1 + 2 of a routing on the training questions.
 
     The training analogue of :func:`compose`, for a budget fixed before any test
-    result, such as FrugalGPT's (our routing's Stage 1 + 2 cost on training).
+    result, such as FrugalGPT's (CRE-Router's Stage 1 + 2 cost on training).
     ``captures`` maps each model to its whole-training-set capture, every model
     having answered every training question as one batch, so each request is
     priced from its own model's capture. ``assign`` maps cluster to model,

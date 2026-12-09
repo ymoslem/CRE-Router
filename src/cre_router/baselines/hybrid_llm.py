@@ -85,13 +85,13 @@ def candidate_pairs(models, cluster_sizes, error_tol: float = 0.001) -> list[tup
     """Every (small, large) pair of a pool for which a HybridLLM router can pay.
 
     HybridLLM routes between a given small and large model. Applied to a pool,
-    so that the baseline is not tied to a pair of our choosing, a router is fitted
+    so that the baseline does not depend on a hand-picked pair, a router is fitted
     for every candidate pair and the pair and threshold are then selected on
     training data within the budget. A candidate is two Pareto-efficient models
     (:func:`cre_router.routing.pareto_prune`) where the small one costs less under
     the fitted cost metric and is less accurate overall on training (accuracy
     weighted by cluster size), so sending a query to the large one can pay. This
-    is our protocol for a pool; the paper itself starts from one pair.
+    extends HybridLLM to a pool; Ding et al. (2024) start from one given pair.
 
     ``models`` are :class:`cre_router.routing.ModelStats` with the cost metric
     already chosen (``models_from_stats``); pairs are returned as model names,
