@@ -16,7 +16,7 @@ keywords:
   - quality-estimation
 preferred-citation:
   type: article
-  title: "Cluster, Route, Escalate: Cascaded Framework for Cost-Aware LLM Serving"
+  title: "Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware"
   authors:
     - given-names: Yasmin
       family-names: Moslem
@@ -28,20 +28,6 @@ preferred-citation:
       family-names: Abbas
     - given-names: Solmaz
       family-names: Panahi
-    - given-names: David
-      family-names: Lynch
-    - given-names: Zhuangzhuang
-      family-names: Nie
-    - given-names: Alexandros
-      family-names: Agapitos
-    - given-names: Aleksandar
-      family-names: Milenovic
-    - given-names: Hongmeng
-      family-names: Song
-    - given-names: Yucheng
-      family-names: Shi
-    - given-names: Yue
-      family-names: Pan
     - given-names: Patricia
       family-names: Buffini
     - given-names: John D.

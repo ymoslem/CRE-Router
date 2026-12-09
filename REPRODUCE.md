@@ -1,9 +1,9 @@
 # Reproducing the paper
 
-This document regenerates every routing and every Stage 1 + 2 number the paper
-reports, from the released data and the `cre` commands, and lists the released artifacts, the pinned
-environment and the citation. For the tool itself (install, CLI, serving) see
-the [README](README.md).
+This document fits every routing the paper reports, at each operating point,
+from the per-cluster statistics shipped in [`configs/`](configs), and lists the
+commands that regenerate those statistics and the Stage 2 estimators on a GPU.
+For the tool itself (install, CLI, serving) see the [README](README.md).
 
 ## System design
 
@@ -44,219 +44,103 @@ pip install -e ".[data]"
 The `data` extra reads the released datasets and is all the no-GPU sections
 need. Add `qe` to train classifiers, `eval` (which pulls vLLM) to measure
 models, and `serve` to deploy; `full` installs all four. To pin the exact
-environment behind the reported numbers see [Pinned environment](#pinned-environment).
+environment see [Pinned environment](#pinned-environment).
 
-## Reproducing the reported numbers (no GPU)
+## Routings at the operating points (no GPU)
 
-Every model answer the paper scores was saved as it was served, with its
-output, its grade and its latency, and is released as
-[`ymoslem/cre-serving-captures`](https://huggingface.co/datasets/ymoslem/cre-serving-captures).
-The Stage 2 classifiers' accept probabilities on those answers are released as
-[`ymoslem/cre-decision-scores`](https://huggingface.co/datasets/ymoslem/cre-decision-scores).
-From these two datasets the whole pipeline reruns without a GPU, with no model
-served and no classifier loaded.
+Every routing the paper reports is fitted from the training statistics of its
+pool, one file per benchmark and card count:
 
-```bash
-hf download ymoslem/cre-serving-captures --repo-type dataset --local-dir hub/captures
-hf download ymoslem/cre-decision-scores --repo-type dataset --local-dir hub/scores
-```
+| config | basis |
+| --- | --- |
+| `<benchmark>_stats_1xA100_wholetrain_Nov2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, prefix caching off |
+| `<benchmark>_stats_2xA100_wholetrain_Nov2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, prefix caching off |
 
-Answers are graded again from the full output by each benchmark's own grader
-whenever they are read, never taken from a stored verdict, and each request is
-joined to its question by output length, so a capture that does not match its
-records is refused rather than composed.
+Each model served the whole training split as one batch, in a fixed random
+order, so each cluster's error and cost are the means of its own requests under
+the load of the whole set, the load a deployed model carries. Each card count is
+priced on its own measurements, because a budget priced on one card is not the
+same budget on two.
 
-### 1. Per-cluster statistics
+The paper reports four operating points. Each sets the budget from the training
+sweep, so no budget is chosen by hand:
 
-A pool spec in [`configs/pools/`](configs/pools) names the capture behind each
-model. `cre stats` averages each (cluster, run) batch the way `cre evaluate`
-does and writes the file `cre fit` reads:
+- `cpt50`, `cpt80`, `cpt90`: the cheapest routing that recovers 50%, 80% or 90%
+  of the training-accuracy gap between the cheapest Pareto-efficient model and
+  the most accurate one, each serving every cluster;
+- `lambda0`: the routing at $\lambda = 0$, the most accurate one the sweep reaches.
 
 ```bash
-mkdir -p stats
-for pool in aime_1xA100_Sep2026 aime_2xA100_Sep2026 teleqna_1xA100_Oct2026 teleqna_2xA100_Oct2026 \
-            telemath_1xA100_Sep2026 telemath_2xA100_Sep2026; do
-  bench=${pool%%_*}; rest=${pool#*_}
-  cre stats --pool configs/pools/${pool}.json --dataset hub/captures \
-      --out stats/${bench}_stats_${rest}.json
+for bench in aime teleqna telemath; do
+  for cards in 1xA100 2xA100; do
+    for rule in cpt50 cpt80 cpt90 lambda0; do
+      cre fit --stats configs/${bench}_stats_${cards}_wholetrain_Nov2026.json --rule $rule
+    done
+  done
+done
+
+# TeleMath under the E2EL cost term
+for rule in cpt50 cpt80 cpt90 lambda0; do
+  cre fit --stats configs/telemath_stats_1xA100_wholetrain_Nov2026.json --rule $rule --cost-metric e2el
 done
 ```
 
-The six files are byte-identical to the ones shipped in [`configs/`](configs),
-which is how to check the step, and why the shipped files can stand in for it:
+Each prints the Pareto analysis, the $\lambda$ sweep (routing regions), the
+budget the rule sets, which is the selected routing's training cost, the routing
+table and the Stage 2 plan: the escalation target and the gated clusters. The
+budget is in the units of the cost term, milliseconds per token for TPOT (the
+default) and milliseconds per request for E2EL. Clusters are written C0, C1, and
+so on. Under "Near-ties", `cre fit` lists any routing decision the training data
+cannot resolve.
+
+**The same budget on other hardware.** To see what a second card does at a fixed
+budget, pass the budget one card count's rule sets to the other card count's
+statistics with `--budget`:
 
 ```bash
-for f in stats/*.json; do cmp "$f" "configs/$(basename "$f")" && echo "identical: $f"; done
+cre fit --stats configs/telemath_stats_2xA100_wholetrain_Nov2026.json --budget <B from 1xA100>
 ```
 
-### 2. Stage 1: routing tables and $\lambda^*$
-
-```bash
-cre fit --stats stats/aime_stats_1xA100_Sep2026.json --budget 30
-cre fit --stats stats/teleqna_stats_1xA100_Oct2026.json --budget 20
-cre fit --stats stats/telemath_stats_1xA100_Sep2026.json --budget 20
-cre fit --stats stats/telemath_stats_1xA100_Sep2026.json --budget 25
-cre fit --stats stats/telemath_stats_1xA100_Sep2026.json --budget 25000 --cost-metric e2el
-```
-
-Each prints the Pareto analysis, the full $\lambda$ sweep (routing regions) and
-the budget-feasible $\lambda^*$. The budget is in the units of the cost term,
-milliseconds per token for TPOT (the default) and milliseconds per request for
-E2EL. Clusters are written C0, C1, and so on; accuracy is on the training
-split.
-
-| benchmark, basis | budget | C0 | C1 | C2 | C3 | train accuracy |
-| --- | --- | --- | --- | --- | --- | --- |
-| AIME, 1 x A100 | TPOT 30 ms | Qwen3-30B | VibeThinker-1.5B | Qwen3-30B | | 91.3% at 27.3 ms |
-| AIME, 2 x A100 | TPOT 20 ms | Qwen3-30B | VibeThinker-1.5B | Qwen3-30B | | 91.8% at 17.4 ms |
-| TeleQnA, 1 x A100 | TPOT 20 ms | Qwen3-4B | Gemma4-26B | | | 72.1% at 18.9 ms |
-| TeleQnA, 2 x A100 | TPOT 15 ms | Qwen3-4B | Gemma4-26B | | | 72.0% at 13.4 ms |
-| TeleMath, 1 x A100 | TPOT 20 ms | Qwen3-30B-think | Gemma4-E2B | Qwen3-30B-think | Gemma4-E4B-think | 64.7% at 17.5 ms |
-| TeleMath, 1 x A100 | TPOT 25 ms | Qwen3-30B-think | Gemma4-E2B | Qwen3-30B-think | Gemma4-26B-think | 69.1% at 20.9 ms |
-| TeleMath, 1 x A100 | E2EL 25 s | Gemma4-26B | Gemma4-E2B | Gemma4-26B | Gemma4-26B | 65.0% at 23.5 s |
-| TeleMath, 2 x A100 | TPOT 20 ms | Qwen3-30B-think | Qwen3-30B-think | Gemma4-26B-think | Gemma4-26B-think | 74.0% at 17.3 ms |
-| TeleMath, 2 x A100 | E2EL 25 s | Gemma4-26B | Gemma4-26B | Gemma4-26B | Gemma4-26B | 66.0% at 18.8 s |
-
-The two-card rows come from the same commands on the `2xA100` files. Each card
-count is fitted on its own costs, because a budget priced on one card is not
-the same budget on two. At the one-card budgets the two-card pool stops being
-constrained: 30 ms buys Qwen3-30B for every AIME cluster and 20 ms buys
-Gemma4-26B for both TeleQnA clusters, so the two-card AIME and TeleQnA systems
-are fitted at 20 ms and 15 ms. On TeleMath the TPOT budget of 20 ms already
-buys the most accurate routing on two cards, and E2EL at 25 s selects
-Gemma4-26B everywhere, so that system has no Stage 2 on two cards.
-
-What each pool prunes also depends on the hardware. On one card nothing in the
-TeleQnA pool is Pareto-dominated and the sweep has five regions; on two cards
-Gemma4-E2B is dominated. In the TeleMath pool Gemma4-26B (non-thinking) is
-dominated under TPOT on one card. The routings are checked by tests in
-[`tests/test_routing.py`](tests/test_routing.py).
-
-**Cost can be conditioned on the cluster.** By default each model is priced by
-one cost for the whole pool (`--cost-conditioning model`).
-`--cost-conditioning cluster` prices each (model, cluster) pair by its own
-measurement instead. It can change a routing only when a model's cost ranks
-differently from one cluster to another. On the AIME and TeleQnA pools both
-rules return the same routing at the budgets above, and so does the TeleMath
-pool on two cards and under E2EL. On TeleMath on one card it changes both TPOT
-routings:
-
-| budget | C0 | C1 | C2 | C3 | train accuracy |
-| --- | --- | --- | --- | --- | --- |
-| TPOT 20 ms | Qwen3-30B-think | Gemma4-E2B | Gemma4-26B | Qwen3-30B-think | 67.2% at 19.0 ms |
-| TPOT 25 ms | Qwen3-30B-think | Gemma4-E2B | Gemma4-26B | Gemma4-26B-think | 69.1% at 20.7 ms |
-
-```bash
-cre fit --stats stats/telemath_stats_1xA100_Sep2026.json --budget 20 --cost-conditioning cluster
-cre fit --stats stats/telemath_stats_1xA100_Sep2026.json --budget 25 --cost-conditioning cluster
-```
-
-### 3. Stage 1 + 2 on the test split
-
-A routing spec in [`configs/routings/`](configs/routings) fixes a fitted
-routing: the capture serving each tier on the test split, the clusters Stage 2
-gates, the escalation batch each run served, and the threshold $\tau$ = 0.5. Its
-`_probs` field names the accept probabilities it reads. `cre compose` prices
-every request on the batch that actually served it, over all 5 x 5 pairings of
-an efficient run with a strong run:
-
-```bash
-cre compose --routing configs/routings/telemath_tpot_b20ms_1xA100_Sep2026.json \
-    --dataset hub/captures --probs hub/scores/data/telemath_qe.parquet \
-    --probs-source telemath/qe_probs_v3.jsonl
-```
-
-An escalated request keeps the strong model's answer and pays for both passes.
-Its E2EL is the sum of the two, since Stage 2 reads the complete efficient
-answer before escalating; its TPOT is the two decodes over the strong model's
-tokens, following vLLM's per-request mean TPOT. Every escalation batch must
-hold exactly the questions the probabilities escalate in that run, or
-`cre compose` refuses it.
-
-| routing spec | Stage 1 accuracy / TPOT / E2EL | Stage 1 + 2 accuracy / TPOT / E2EL |
-| --- | --- | --- |
-| `aime_tpot_b30ms_1xA100` | 0.83778 / 19.545 ms / 348.82 s | 0.85067 / 20.108 ms / 362.71 s |
-| `aime_tpot_b20ms_2xA100` | 0.84667 / 12.734 ms / 227.64 s | 0.86978 / 13.527 ms / 246.12 s |
-| `teleqna_tpot_b20ms_1xA100` | 0.71040 / 18.178 ms / 0.85 s | 0.75128 / 24.075 ms / 1.18 s |
-| `teleqna_tpot_b15ms_2xA100` | 0.71200 / 13.023 ms / 0.63 s | 0.74672 / 16.914 ms / 0.85 s |
-| `telemath_tpot_b20ms_1xA100` | 0.58905 / 17.350 ms / 117.72 s | 0.64159 / 19.121 ms / 139.06 s |
-| `telemath_tpot_b25ms_1xA100` | 0.64677 / 20.442 ms / 182.29 s | 0.67383 / 21.453 ms / 194.07 s |
-| `telemath_e2el_b25s_1xA100` | 0.60000 / 19.349 ms / 25.85 s | 0.62289 / 21.694 ms / 28.23 s |
-| `telemath_e2el_b120s_1xA100` | 0.69055 / 23.664 ms / 109.64 s | 0.69632 / 23.391 ms / 130.61 s |
-| `telemath_tpot_b20ms_2xA100` | 0.71940 / 16.665 ms / 173.31 s | 0.73294 / 18.990 ms / 232.41 s |
-
-Each spec reads the probabilities its `_probs` field names, from the
-benchmark's file in `hub/scores/data/` (`aime_qe`, `teleqna_qe` or
-`telemath_qe`). With `--json` the result is machine-readable.
-
-### 4. No-clustering ablation (k = 1)
-
-The ablation asks what the clusters are worth. It fits the same pool with every
-question in one cluster, so Stage 1 picks a single model, and Stage 2 gates
-all of it:
-
-| routing spec | Stage 1 model | Stage 1 + 2 accuracy / TPOT / E2EL |
-| --- | --- | --- |
-| `telemath_k1_tpot_b20ms_1xA100` | Qwen3-4B-Instruct | 0.60199 / 29.066 ms / 209.18 s |
-| `telemath_k1_tpot_b25ms_1xA100` | Qwen3-30B-think | 0.67264 / 28.992 ms / 213.67 s |
-| `telemath_k1_e2el_b25s_1xA100` | Gemma4-E2B | 0.61552 / 27.570 ms / 41.68 s |
-
-At TPOT 25 ms the budget buys Qwen3-30B-think for every question, leaving
-nothing cheaper to escalate from, so that spec gates nothing and needs no
-`--probs`:
-
-```bash
-cre compose --routing configs/routings/telemath_k1_tpot_b25ms_1xA100_Sep2026.json --dataset hub/captures
-```
-
-### 5. Stage 2 cost estimated before deployment
-
-The budget bounds Stage 1, and Stage 2 adds to it. If you would like to roughly
-estimate the cost of Stage 2 _before_ deployment, `estimate_stage2_cost`
-computes what it adds to TPOT and E2EL from the training statistics alone,
-assuming each gated cluster escalates exactly the efficient model's wrong
-answers. As with `cre fit`, an E2EL budget is passed in milliseconds (25 s is
-25000).
-
-<details>
-<summary>Example: TeleMath on one A100 at a TPOT budget of 20 ms</summary>
+**Stage 2 cost estimated before deployment.** The budget bounds Stage 1, and
+Stage 2 adds to it. `estimate_stage2_cost` computes what Stage 2 adds to TPOT and
+E2EL from the training statistics alone, assuming each gated cluster escalates
+exactly the efficient model's incorrect answers:
 
 ```python
 import json
 from cre_router.routing import (estimate_stage2_cost, error_tol_from_stats,
-                                models_from_stats, select_lambda, stage2_plan)
+                                models_from_stats, rule_points, stage2_plan)
 
-stats = json.load(open("configs/telemath_stats_1xA100_Sep2026.json"))
+stats = json.load(open("configs/telemath_stats_1xA100_wholetrain_Nov2026.json"))
 models, sizes = models_from_stats(stats, "tpot")
-assignment = select_lambda(models, sizes, 20, error_tol_from_stats(stats)).region.assignment
+assignment = rule_points(models, sizes, error_tol_from_stats(stats))["CPT(50%)"].region.assignment
 est = estimate_stage2_cost(stats, assignment, stage2_plan(models, assignment, sizes))
-print(est.added_tpot_ms, est.added_e2el_s)  # 3.19 ms, 23.31 s
+print(est.added_tpot_ms, est.added_e2el_s)
 ```
 
-</details>
-
-The actual measured cost is what `cre compose` reports once Stage 2 runs
-([section 3](#3-stage-1--2-on-the-test-split)). The two differ because a
-trained Stage 2 does not escalate exactly the wrong answers.
+A trained Stage 2 does not escalate exactly the incorrect answers, so its
+measured cost differs from this estimate.
 
 ### Configuration names
 
 Cost is a property of the serving setup, so every config names the
-configuration that produced it, and there is no basis-less default:
+configuration that produced it, and there is no basis-less default. The
+`wholetrain_Nov2026` files above are the ones this version of the paper reads.
+The `Sep2026` and `Oct2026` files belong to an earlier version, in which each
+cluster was served as its own batch, and are kept for reference:
 
 | config | basis |
 | --- | --- |
-| `*_1xA100_Sep2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0 |
-| `*_2xA100_Sep2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0 |
+| `*_wholetrain_Nov2026.json` | whole training split as one batch per model, prefix caching off |
+| `*_1xA100_Sep2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, one batch per cluster |
+| `*_2xA100_Sep2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, one batch per cluster |
 | `teleqna_*_1xA100_Oct2026.json` | as `1xA100_Sep2026`, served with prefix caching off |
 | `teleqna_*_2xA100_Oct2026.json` | as `2xA100_Sep2026`, served with prefix caching off |
 
-The two bases of each date differ only in card count, so comparing them
-isolates what the hardware does to a routing.
-
 ## Regenerating the data (GPU)
 
-Everything above starts from released captures. This section produces them.
+This section produces the statistics and the estimators the sections above
+start from.
 
 ### Clustering
 
@@ -307,90 +191,70 @@ python data/prep_gemma4_thinking.py --in data/telemath_train.jsonl \
 
 ### Measuring each model
 
-Serve each model with vLLM and measure it per cluster:
+Serve each model with vLLM, with prefix caching off: every run resends the same
+prompts, so with caching on, runs after the first skip their prefill and the
+measured cost comes out lower.
 
 ```bash
-vllm serve Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 --port 8000 --max-model-len 45000
-cre evaluate --task telemath --model Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 \
-    --dataset data/telemath_train.jsonl --artifacts artifacts/telemath \
-    --stats-out stats/telemath_stats.json --runs 5 --save-generations
+vllm serve Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 --port 8000 --max-model-len 45000 --no-enable-prefix-caching
 ```
 
-`cre evaluate` runs vLLM's benchmark per cluster, averages over `--runs`, and
-saves the raw per-(cluster, run) measurements under `results/` so every number
-in the stats traces back to a benchmark run; `--save-generations` adds the full
-answers the grader and the classifier read. Each task fixes its own sampling
-settings, listed in `TASKS` in [`evaluate.py`](src/cre_router/evaluate.py).
-`--max-model-len` must cover the input plus the generation cap, 40,960 tokens
-for AIME and the thinking TeleMath tasks. `cre evaluate` keys each entry by the
-served model ID, whereas the shipped configs use short names such as
-`Gemma4-E2B`; the routing is the same.
-
-### QE classifier (Stage 2)
-
-Each classifier is trained on its efficient model's own graded answers, and
-early-stops on test run 0:
+Each model serves the whole training split as one batch, five times:
 
 ```bash
-cre qe-train --dataset ymoslem/AIME-24-25-26-router --output-dir qe-aime \
-    --max-length 4096 --learning-rate 5e-5 --eval-run 0
-cre qe-train --dataset ymoslem/TeleQnA-router-qwen4bi-261012 --output-dir qe-teleqna \
-    --max-length 512 --learning-rate 2e-5 --eval-run 0
-cre qe-train --dataset ymoslem/TeleMath-router --train-split train_e2b --eval-split test_e2b \
-    --output-dir qe-telemath-e2b --max-length 4096 --learning-rate 2e-5 --eval-run 0
-cre qe-eval --classifier qe-aime --dataset ymoslem/AIME-24-25-26-router \
-    --split test_vibethinker --max-length 4096
+cre evaluate --one-batch --task telemath --model Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 \
+    --dataset data/telemath_train_shuffled.jsonl --runs 5 --save-generations
 ```
 
-`cre qe-eval` reports the accuracy, macro-F1, and escalation confusion counts
-(true, unnecessary and missed escalations) used in the QE appendices.
+With `--one-batch`, `cre evaluate` serves the file in the row order given, so
+shuffle it once with a fixed seed. Every row needs its cluster and `"stage": 1`.
+`--save-generations` keeps the full answers the grader and the estimator read.
+Each task fixes its own sampling settings, listed in `TASKS` in
+[`evaluate.py`](src/cre_router/evaluate.py). `--max-model-len` must cover the
+input plus the generation cap, 40,960 tokens for AIME and the thinking TeleMath
+tasks.
 
-For a pool other than the released ones, build the QE data from the efficient
-model's generations and replay a trained classifier over the gated clusters:
+`cre stats` then builds the statistics file `cre fit` reads from the saved
+captures. A pool spec in [`configs/pools/`](configs/pools) names the capture
+behind each model:
 
 ```bash
-python data/prep_qe.py --train <train_generations.jsonl> \
-    --test <test_generations.jsonl> --out qe-data/<name>
-cre qe-cascade --classifier <checkpoint> --generations <test_generations.jsonl> \
-    --clusters 1,3 --strong-outcomes <strong_outcomes.jsonl> \
-    --strong-model <name>
+cre stats --pool configs/pools/telemath_1xA100_wholetrain_Nov2026.json \
+    --captures <captures dir> --out stats/telemath_stats_1xA100_wholetrain_Nov2026.json
 ```
 
-## Serving the paper's pools
+### Estimators (Stage 2)
 
-Three ready-made serving configs are provided, all for 1 x A100:
+Each gated model has its own estimator, a ModernBERT-base classifier trained on
+that model's graded answers to the training questions. `cre qe-data` builds its
+data from the generations `cre evaluate` saved. In `cre qe-train`, 5-fold
+cross-validation, with folds split by question so that no question is in two
+folds, chooses the number of epochs, and the final model then trains on every
+answer:
 
-- [`example_config_aime24.yaml`](src/cre_router/server/example_config_aime24.yaml),
-  AIME at TPOT 30 ms, VibeThinker-1.5B escalating to Qwen3-30B-A3B;
-- [`example_config_teleqna.yaml`](src/cre_router/server/example_config_teleqna.yaml),
-  TeleQnA at TPOT 20 ms, Qwen3-4B-Instruct escalating to Gemma4-26B;
-- [`example_config_telemath.yaml`](src/cre_router/server/example_config_telemath.yaml),
-  TeleMath at E2EL 25 s, Gemma4-E2B escalating to Gemma4-26B;
-- [`example_config_telemath_tpot.yaml`](src/cre_router/server/example_config_telemath_tpot.yaml),
-  TeleMath at TPOT 25 ms, Gemma4-E2B escalating to Qwen3-30B-A3B, with Gemma 4's
-  reasoning switched per model.
+```bash
+cre qe-data --task telemath --out qe-data/telemath-e2b \
+    --train <Gemma4-E2B train *_generations.jsonl> --test <test *_generations.jsonl>
+cre qe-train --dataset qe-data/telemath-e2b --train-split train --output-dir qe-telemath-e2b \
+    --cv-folds 5 --group-column question --seed 42 \
+    --learning-rate 2e-5 --epochs 10 --batch-size 64 --max-length 4096 --grad-accum 4
+```
 
-Point each at your running vLLM servers, then `cre serve --config <file>`.
+AIME and TeleMath use `--max-length 4096 --grad-accum 4`; TeleQnA, whose answers
+are short, uses `--max-length 512 --grad-accum 1`. Efficient ModernBERT training
+needs `flash-attn`, see [Pinned environment](#pinned-environment).
 
 ## Released artifacts
 
-Everything is public on the Hugging Face Hub:
+The clustered datasets are public on the Hugging Face Hub:
 <https://huggingface.co/collections/ymoslem/routing>.
 
 | purpose | HF Hub ID |
 | --- | --- |
-| Every served answer, graded, with its latency | `ymoslem/cre-serving-captures` |
-| Stage 2 accept probabilities on those answers | `ymoslem/cre-decision-scores` |
 | AIME clustered training questions (1983-2023) | `ymoslem/AIME-clustered` |
 | AIME clustered test questions (2024-2026) | `ymoslem/AIME-24-25-26-clustered` |
 | TeleQnA clustered questions (k = 2) | `ymoslem/TeleQnA-clustered-k2` |
 | TeleMath train / test split | `ymoslem/TeleMath-processed` |
-| AIME QE data | `ymoslem/AIME-24-25-26-router` |
-| TeleQnA QE data | `ymoslem/TeleQnA-router-qwen4bi-261012` (`-gemma4-e2b-261012` for CRE-Router on HybridLLM's two models) |
-| TeleMath QE data | `ymoslem/TeleMath-router` |
-| AIME QE classifier | `ymoslem/ModernBERT-base-AIME-24-25-26-router-qe-binary-vibethinker1.5b-5runs_1eval-10ep-lr5e-05` |
-| TeleQnA QE classifier | `ymoslem/ModernBERT-base-TeleQnA-router-qe-classifier-binary-10ep-lr2e-05-qwen4bi-1xA100-5runs-261012` (`...-gemma4e2b-...` likewise) |
-| TeleMath QE classifiers | `ymoslem/ModernBERT-base-TeleMath-router-qe-classifier-binary-10ep-lr2e-05-e2b-5runs`, `...-e4b-think-5runs` |
 
 Fetch any split as JSONL with `python data/download.py --dataset <id>`.
 
@@ -415,12 +279,12 @@ Qwen and Gemma pools; vLLM's `transformers<5` pin is conservative).
 
 ```bibtex
 @article{moslem2026clusterrouteescalate,
-      title={Cluster, Route, Escalate: Cascaded Framework for Cost-Aware LLM Serving}, 
-      author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and David Lynch and Zhuangzhuang Nie and Alexandros Agapitos and Aleksandar Milenovic and Hongmeng Song and Yucheng Shi and Yue Pan and Patricia Buffini and John D. Kelleher},
+      title={Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware},
+      author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and Patricia Buffini and John D. Kelleher},
       year={2026},
       eprint={2606.27457},
       archivePrefix={arXiv},
       primaryClass={cs.PF},
-      url={https://arxiv.org/abs/2606.27457}, 
+      url={https://arxiv.org/abs/2606.27457},
 }
 ```

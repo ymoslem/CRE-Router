@@ -1,6 +1,6 @@
 # CRE-Router
 
-Implementation of the paper [Cluster, Route, Escalate: Cascaded Framework for Cost-Aware LLM Serving](https://arxiv.org/abs/2606.27457).
+Implementation of the paper [Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware](https://arxiv.org/abs/2606.27457).
 
 Production LLM serving trades accuracy against cost. CRE-Router routes each
 query to the most cost-effective model in a pool, then escalates low-quality

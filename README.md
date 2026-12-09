@@ -5,7 +5,7 @@
 [![release](https://img.shields.io/github/v/release/ymoslem/CRE-Router?labelColor=3C3F42)](https://github.com/ymoslem/CRE-Router/releases/latest)
 [![tests](https://github.com/ymoslem/CRE-Router/actions/workflows/tests.yml/badge.svg)](https://github.com/ymoslem/CRE-Router/actions/workflows/tests.yml)
 
-Implementation of the paper, [**Cluster, Route, Escalate: Cascaded Framework for Cost-Aware LLM Serving**](https://arxiv.org/abs/2606.27457).
+Implementation of the paper, [**Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware**](https://arxiv.org/abs/2606.27457).
 
 
 ## System overview
@@ -137,9 +137,9 @@ targets the wrong version. Without flash-attn at all, pass
 ## Quickstart: routing table (no GPU)
 
 A standalone, zero-setup demo of the routing math itself, no serving and no
-GPU involved. Running it reproduces the paper's routing table and $\lambda^{\ast}$
-selection directly from the checked-in stats, so you can see how Stage 1
-decides which model handles which cluster before setting up any backends.
+GPU involved. It fits a routing table and $\lambda^{\ast}$ directly from the
+checked-in stats, so you can see how Stage 1 decides which model handles which
+cluster before setting up any backends.
 It is *not* a prerequisite for the end-to-end GPU-based serving,
 which fits its own routing table as one of its steps (cf.
 [Quickstart: serve CRE-Router](#quickstart-serve-cre-router-gpu-required)).
@@ -149,13 +149,14 @@ stats measured in the paper are checked in under
 without any GPU:
 
 ```bash
-cre fit --stats configs/aime_stats_1xA100_Sep2026.json --budget 30
+cre fit --stats configs/aime_stats_1xA100_wholetrain_Nov2026.json --rule cpt50
 ```
 
-Instead of a budget in milliseconds, `--rule` sets it from the training sweep:
-`--rule cpt90` takes the cheapest routing that recovers 90% of the accuracy gap
-between the cheapest and the most accurate model (any share works, e.g. `cpt50`),
-and `--rule lambda0` the most accurate routing the sweep reaches.
+`--rule` sets the budget from the training sweep: `--rule cpt50` takes the
+cheapest routing that recovers 50% of the accuracy gap between the cheapest and
+the most accurate model (any share works, e.g. `cpt80` or `cpt90`), and
+`--rule lambda0` the most accurate routing the sweep reaches. `--budget` sets a
+budget in milliseconds instead, in the units of the cost term.
 
 This prints the Pareto analysis, the $\lambda$ sweep (routing regions), and the
 $\lambda^{\ast}$ selection. Regenerating the stats from scratch instead, by clustering
@@ -192,15 +193,17 @@ cre evaluate --task aime --model WeiboAI/VibeThinker-1.5B \
 
 # 3. compute the routing table, lambda* and the Stage 2 plan; it prints the
 #    escalation target and each gated model, which needs an estimator
-cre fit --stats configs/aime_stats.json --budget 20 --output artifacts/aime
+cre fit --stats configs/aime_stats.json --rule cpt50 --output artifacts/aime
 
 # 4. for each gated model, build its estimator data from the generations step 2
 #    saved, on the training questions and on held-out ones
 cre qe-data --task aime --out data/qe-vibethinker \
     --train <VibeThinker train *_generations.jsonl> --test <held-out *_generations.jsonl>
 
-# 5. train that estimator
-cre qe-train --dataset data/qe-vibethinker --output-dir qe-vibethinker
+# 5. train that estimator; 5-fold cross-validation, with folds split by question,
+#    chooses the number of epochs before the final model trains on every answer
+cre qe-train --dataset data/qe-vibethinker --output-dir qe-vibethinker \
+    --cv-folds 5 --group-column question --seed 42
 ```
 
 Each checkpoint from step 5 goes under `qe.classifiers` in the serving config,
@@ -229,7 +232,7 @@ cre evaluate --one-batch --task telemath --model MODEL --dataset train_shuffled.
 cre stats --pool POOL --captures DIR --out stats.json
 cre stats --pool POOL --captures DIR --clusters train_k1.jsonl --out stats_k1.json
 # 3. fit; --selection exhaustive searches every assignment under the budget
-cre fit --stats stats.json --budget 20 --output artifacts/rt
+cre fit --stats stats.json --rule cpt50 --output artifacts/rt
 # 4. the Stage 1 batches: one per model, exactly its routed clusters
 cre batches --router artifacts/rt --dataset MODEL=test.jsonl ... \
     --prefix p --name rt --out batches/
@@ -261,7 +264,7 @@ it, and `lambda*` is reported as none. Pass `--error-tol 0` for an exact
 comparison within clusters.
 
 ```bash
-cre fit --stats configs/teleqna_stats_1xA100_Oct2026.json --budget 20 --crossover-tol auto
+cre fit --stats configs/teleqna_stats_1xA100_wholetrain_Nov2026.json --rule cpt50 --crossover-tol auto
 ```
 
 ## Quickstart: serve CRE-Router (GPU required)
@@ -285,10 +288,10 @@ and config the same way once you see the shape of it.
    ```bash
    python data/download.py --dataset ymoslem/AIME-clustered --split train --output data/aime_train.jsonl
    cre cluster --input data/aime_train.jsonl --embeddings-field embeddings --output artifacts/aime
-   cre fit --stats configs/aime_stats_1xA100_Sep2026.json --budget 30 --output artifacts/aime
+   cre fit --stats configs/aime_stats_1xA100_wholetrain_Nov2026.json --rule cpt50 --output artifacts/aime
    ```
 
-3. Write a serving config. It carries only deployment wiring — the model pool
+3. Write a serving config. It carries only deployment wiring, the model pool
    (each model's endpoint) and the QE classifier checkpoints. The routing
    table, $\lambda^{\ast}$, the escalation target and the gated clusters are read from
    the artifacts, never set by hand. Point
@@ -398,7 +401,7 @@ throughout.
 - **Model stats** (`cre fit`): JSON with `cluster_sizes`, an optional pool-level
   `error_tol`, and per-model `errors`
   and `cluster_tpot_ms`; see
-  [`configs/aime_stats_1xA100_Sep2026.json`](configs/aime_stats_1xA100_Sep2026.json).
+  [`configs/aime_stats_1xA100_wholetrain_Nov2026.json`](configs/aime_stats_1xA100_wholetrain_Nov2026.json).
   Fitting with `--cost-metric e2el` also needs `cluster_e2el_ms`.
 - **Pool spec** (`cre stats`): JSON mapping each model name to its capture tag
   under `models`, plus fields copied into the stats file (`error_tol`,
@@ -438,7 +441,7 @@ cre-router/
 │   ├── batches.py               one batch per model for a fitted routing (`cre batches`)
 │   ├── cascade.py               per-request Stage 1 + 2 cost, used by `cre compose`
 │   ├── bootstrap.py             confidence intervals over questions and runs
-│   ├── throughput.py            whole-run and steady-state output throughput
+│   ├── throughput.py            whole-run and full-load throughput and token time
 │   ├── baselines/               FrugalGPT and HybridLLM re-implementations
 │   ├── cli.py                   the `cre` entry point
 │   ├── textutils.py             shared text helpers (strip reasoning blocks)
@@ -462,7 +465,7 @@ cre-router/
 │   ├── prep_telemath.py         fetch and split TeleMath
 │   └── prep_gemma4_thinking.py  pre-render Gemma 4 prompts with thinking enabled
 ├── img/system.svg               architecture figure
-├── tests/                       unit tests (routing math vs paper, cascade, ...)
+├── tests/                       unit tests (routing math, cascade, ...)
 ├── requirements-paper.txt       frozen environment behind the paper's numbers
 ├── REPRODUCE.md                 reproducing the paper
 ├── DEVELOP.md                   local development and running the tests
@@ -481,8 +484,8 @@ Apache-2.0. See [LICENSE](LICENSE).
 
 ```bibtex
 @article{moslem2026clusterrouteescalate,
-      title={Cluster, Route, Escalate: Cascaded Framework for Cost-Aware LLM Serving}, 
-      author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and David Lynch and Zhuangzhuang Nie and Alexandros Agapitos and Aleksandar Milenovic and Hongmeng Song and Yucheng Shi and Yue Pan and Patricia Buffini and John D. Kelleher},
+      title={Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware}, 
+      author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and Patricia Buffini and John D. Kelleher},
       year={2026},
       eprint={2606.27457},
       archivePrefix={arXiv},

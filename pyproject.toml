@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "cre-router"
 dynamic = ["version"]
-description = "Cluster, Route, Escalate: a cascaded framework for cost-aware LLM serving"
+description = "Cluster, Route, Escalate: latency-aware LLM routing and cascading on self-hosted hardware"
 readme = "README-pypi.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
