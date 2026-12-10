@@ -1,8 +1,10 @@
 # Reproducing the paper
 
 This document fits every routing the paper reports, at each operating point,
-from the per-cluster statistics shipped in [`configs/`](configs), and lists the
-commands that regenerate those statistics and the Stage 2 estimators on a GPU.
+from the per-cluster statistics shipped in [`configs/`](configs); measures each
+routing on the test split from the released model answers, without a GPU; and
+lists the commands that regenerate the statistics and the Stage 2 estimators on
+a GPU.
 For the tool itself (install, CLI, serving) see the [README](README.md).
 
 ## System design
@@ -131,11 +133,73 @@ cluster was served as its own batch, and are kept for reference:
 
 | config | basis |
 | --- | --- |
-| `*_wholetrain_Nov2026.json` | whole training split as one batch per model, prefix caching off |
+| `*_1xA100_wholetrain_Nov2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, prefix caching off, whole training split as one batch per model |
+| `*_2xA100_wholetrain_Nov2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, prefix caching off, whole training split as one batch per model |
 | `*_1xA100_Sep2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, one batch per cluster |
 | `*_2xA100_Sep2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, one batch per cluster |
 | `teleqna_*_1xA100_Oct2026.json` | as `1xA100_Sep2026`, served with prefix caching off |
 | `teleqna_*_2xA100_Oct2026.json` | as `2xA100_Sep2026`, served with prefix caching off |
+
+## Test-split results from the released data (no GPU)
+
+Every model answer the paper scores was saved as it was served, with its output,
+its grade and its latency, and is released as
+[`ymoslem/cre-serving-captures`](https://huggingface.co/datasets/ymoslem/cre-serving-captures).
+The Stage 2 estimators' accept probabilities on those answers are released as
+[`ymoslem/cre-decision-scores`](https://huggingface.co/datasets/ymoslem/cre-decision-scores).
+From these two datasets the routings run on the test split without a GPU, with no
+model served and no estimator loaded.
+
+```bash
+hf download ymoslem/cre-serving-captures --repo-type dataset --local-dir hub/captures
+hf download ymoslem/cre-decision-scores --repo-type dataset --local-dir hub/scores
+```
+
+Answers are graded again from the full output by each benchmark's own grader
+whenever they are read, never taken from a stored verdict, and each request is
+joined to its question by output length, so a capture that does not match its
+records is refused rather than composed.
+
+**The statistics come from the same data.** A pool spec in
+[`configs/pools/`](configs/pools) names the training capture behind each model,
+and `cre stats` rebuilds from the release the statistics file `cre fit` reads.
+The rebuilt files are identical to the ones shipped in [`configs/`](configs):
+
+```bash
+mkdir -p stats
+for pool in aime_1xA100 aime_2xA100 teleqna_1xA100 teleqna_2xA100 telemath_1xA100 telemath_2xA100; do
+  bench=${pool%%_*}; rest=${pool#*_}
+  cre stats --pool configs/pools/${pool}_wholetrain_Nov2026.json --dataset hub/captures \
+      --out stats/${bench}_stats_${rest}_wholetrain_Nov2026.json
+  cmp stats/${bench}_stats_${rest}_wholetrain_Nov2026.json configs/${bench}_stats_${rest}_wholetrain_Nov2026.json
+done
+```
+
+**Each routing is measured on the batches that served it.** A routing spec in
+[`configs/routings/`](configs/routings) fixes a fitted routing: the capture of
+each model's Stage 1 batch, the clusters Stage 2 gates, the strong model's
+batches, the threshold $\tau$ = 0.5, and in `probs_sources` the accept
+probabilities it reads. `cre compose` prices every request on the batch that
+actually served it and reports Stage 1 and Stage 1 + 2 accuracy, TPOT and E2EL,
+averaged over the runs:
+
+```bash
+cre compose --routing configs/routings/telemath_tpot_cpt50_1xA100_wholetrain_Nov2026.json \
+    --dataset hub/captures --probs hub/scores/data/estimator_scores.parquet
+```
+
+The spec names follow the routing: `<benchmark>_<cost term>_<operating
+points>_<cards>_wholetrain_Nov2026.json` for CRE-Router, `<benchmark>_k1_...` for
+the no-clustering ablation (k = 1), `<benchmark>_k2_...` for the routings on two
+TeleMath clusters, and `telemath_<cost term>_region<i>_...` for the other routing
+regions of the TeleMath sweeps. A spec that covers several operating points, such
+as `aime_tpot_cpt80_cpt90_lambda0_1xA100_wholetrain_Nov2026.json`, is the one
+routing they all select. A routing that gates no cluster needs no `--probs`.
+
+An escalated request keeps the strong model's answer and pays for both passes. Its
+E2EL is the sum of the two, since Stage 2 reads the complete efficient answer before
+escalating; its TPOT is the two decodes over the strong model's tokens, following
+vLLM's per-request mean TPOT. With `--json` the result is machine-readable.
 
 ## Regenerating the data (GPU)
 
@@ -246,11 +310,15 @@ needs `flash-attn`, see [Pinned environment](#pinned-environment).
 
 ## Released artifacts
 
-The clustered datasets are public on the Hugging Face Hub:
-<https://huggingface.co/collections/ymoslem/routing>.
+Everything is public on the Hugging Face Hub, in the collection
+<https://huggingface.co/collections/ymoslem/routing-69345f4ec99a9a10eb7dcb94>.
 
 | purpose | HF Hub ID |
 | --- | --- |
+| Every served answer, graded, with its latency | `ymoslem/cre-serving-captures` |
+| Accept probabilities and baseline scores on those answers | `ymoslem/cre-decision-scores` |
+| The Stage 2 estimators, one folder each | `ymoslem/cre-router-estimators-cv` |
+| Each estimator's training data | `ymoslem/cre-router-estimator-data` |
 | AIME clustered training questions (1983-2023) | `ymoslem/AIME-clustered` |
 | AIME clustered test questions (2024-2026) | `ymoslem/AIME-24-25-26-clustered` |
 | TeleQnA clustered questions (k = 2) | `ymoslem/TeleQnA-clustered-k2` |
@@ -278,7 +346,7 @@ Qwen and Gemma pools; vLLM's `transformers<5` pin is conservative).
 ## Citation
 
 ```bibtex
-@article{moslem2026clusterrouteescalate,
+@article{moslem2026crerouter,
       title={Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware},
       author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and Patricia Buffini and John D. Kelleher},
       year={2026},

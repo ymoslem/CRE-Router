@@ -483,7 +483,7 @@ Apache-2.0. See [LICENSE](LICENSE).
 ## Citation
 
 ```bibtex
-@article{moslem2026clusterrouteescalate,
+@article{moslem2026crerouter,
       title={Cluster, Route, Escalate: Latency-Aware LLM Routing and Cascading on Self-Hosted Hardware}, 
       author={Yasmin Moslem and Magdalena Kacmajor and Vasudevan Nedumpozhimana and Ammar Abbas and Solmaz Panahi and Patricia Buffini and John D. Kelleher},
       year={2026},
