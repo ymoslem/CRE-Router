@@ -170,3 +170,37 @@ class TestShape:
         write_capture(tmp_path, "ours_eff_memm", "aime", "Qwen/Q", [row("1", "1", "x")])
         with pytest.raises(CaptureError, match="found 0"):
             load_capture("ours_eff", tmp_path)
+
+
+def _write_release(tmp_path, rows):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    d = tmp_path / "data" / "telemath"
+    d.mkdir(parents=True)
+    pq.write_table(pa.Table.from_pylist(rows), d / "test-00000.parquet")
+    return tmp_path
+
+
+def _release_row(**extra):
+    row = {"capture": "cap", "qid": "1", "run": 0, "cluster": "2", "correct": True,
+           "correct_as_run": True, "output_tokens": 10, "ttft_s": 0.1, "tpot_ms": 5.0,
+           "e2el_s": 0.2, "batch_ttft_ms": 100.0, "batch_tpot_ms": 5.0, "batch_e2el_ms": 200.0}
+    return row | extra
+
+
+def test_dataset_loader_keeps_the_one_batch_fields(tmp_path):
+    pytest.importorskip("pyarrow")
+    from cre_router.captures import dataset_loader
+    rows = [_release_row(batch="all", stage=1, eff_run=None),
+            _release_row(qid="2", batch="all", stage=2, eff_run=3)]
+    load = dataset_loader(_write_release(tmp_path, rows))
+    cap = load("cap")
+    assert cap[("1", 0)]["batch"] == "all" and cap[("1", 0)]["stage"] == 1 and "eff_run" not in cap[("1", 0)]
+    assert cap[("2", 0)]["stage"] == 2 and cap[("2", 0)]["eff_run"] == 3
+
+
+def test_dataset_loader_reads_releases_without_them(tmp_path):
+    pytest.importorskip("pyarrow")
+    from cre_router.captures import dataset_loader
+    cap = dataset_loader(_write_release(tmp_path, [_release_row()]))("cap")
+    assert "batch" not in cap[("1", 0)] and cap[("1", 0)]["tpot_ms"] == 5.0

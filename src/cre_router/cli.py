@@ -284,7 +284,17 @@ def cmd_compose(args: argparse.Namespace) -> None:
         load = lambda tag: load_capture(tag, args.captures)  # noqa: E731
     if routing.gated and not args.probs:
         raise SystemExit("this routing gates clusters, so it needs --probs")
-    probs = _merged_probs(args.probs, args.probs_source)
+    if (args.probs and not args.probs_source and routing.probs_sources
+            and all(str(p).endswith(".parquet") for p in args.probs)):
+        # The routing names the dumps it reads: take each from the parquet.
+        probs: dict = {}
+        for source in routing.probs_sources:
+            part = _merged_probs(args.probs, source)
+            if set(part) & set(probs):
+                raise SystemExit(f"{source} scores answers another source scores already")
+            probs.update(part)
+    else:
+        probs = _merged_probs(args.probs, args.probs_source)
     result = compose(routing, load, probs)
     rows = (("Stage 1", result.stage1), ("Stage 1 + 2", result.stage1plus2))
     if args.json:
@@ -762,7 +772,8 @@ def main(argv: list[str] | None = None) -> None:
                    help="accept probabilities: a JSONL dump, or the scores dataset's parquet; "
                         "needed only when the routing gates a cluster; once per gated model "
                         "when several are gated")
-    p.add_argument("--probs-source", help="with a parquet --probs, the source_file to use")
+    p.add_argument("--probs-source", help="with a parquet --probs, the source_file to use; "
+                                          "by default the routing's probs_sources, when it lists them")
     p.add_argument("--json", action="store_true", help="print JSON instead of a table")
     p.set_defaults(func=cmd_compose)
 

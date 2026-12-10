@@ -124,3 +124,29 @@ def test_paired_stage1_cancels_every_answer_stage2_keeps():
     tpot_unpaired = result.grid_stage1plus2[1] - result.grid_stage1[1]
     assert tpot_unpaired[rows["q4"], 0, 1] == pytest.approx(-20.0)
     assert tpot_unpaired[rows["q4"], 1, 0] == pytest.approx(20.0)
+
+
+def test_routing_reads_its_probability_sources(tmp_path):
+    import json as _json
+    from cre_router.compose import Routing
+    spec = {"tiers": {"A": "cap_a"}, "assign": {"0": "A"},
+            "probs_sources": ["probs/x.jsonl", "probs/y.jsonl"]}
+    path = tmp_path / "r.json"
+    path.write_text(_json.dumps(spec))
+    assert Routing.from_json(path).probs_sources == ("probs/x.jsonl", "probs/y.jsonl")
+    spec.pop("probs_sources")
+    path.write_text(_json.dumps(spec))
+    assert Routing.from_json(path).probs_sources == ()
+
+
+def test_parquet_sources_are_read_one_by_one(tmp_path):
+    import pytest as _pytest
+    pa = _pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+    from cre_router.cli import _merged_probs
+    rows = [{"qid": "1", "run": 0, "p_accept": 0.9, "num_tokens": 5, "source_file": "a.jsonl"},
+            {"qid": "2", "run": 0, "p_accept": 0.1, "num_tokens": 7, "source_file": "b.jsonl"}]
+    path = tmp_path / "scores.parquet"
+    pq.write_table(pa.Table.from_pylist(rows), path)
+    assert set(_merged_probs([str(path)], "a.jsonl")) == {("1", 0)}
+    assert set(_merged_probs([str(path)], "b.jsonl")) == {("2", 0)}

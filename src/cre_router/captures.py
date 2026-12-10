@@ -271,15 +271,26 @@ def dataset_loader(dataset_dir: str | Path):
     cols = ["capture", "qid", "run", "cluster", "correct", "correct_as_run",
             "output_tokens", "ttft_s", "tpot_ms", "e2el_s",
             "batch_ttft_ms", "batch_tpot_ms", "batch_e2el_ms"]
+    #: One-batch captures (the paper-v3 release) also carry each row's batch label,
+    #: stage and, for Stage 2, the efficient run it escalates from, as load_capture
+    #: returns them; earlier releases have no such columns.
+    one_batch = ["batch", "stage", "eff_run"]
     rows: dict[str, dict] = {}
     for f in sorted(Path(dataset_dir).glob("data/*/*.parquet")):
-        for r in pq.read_table(f, columns=cols).to_pylist():
-            rows.setdefault(r["capture"], {})[(str(r["qid"]), int(r["run"]))] = {
+        have = set(pq.read_schema(f).names)
+        for r in pq.read_table(f, columns=cols + [c for c in one_batch if c in have]).to_pylist():
+            row = {
                 "correct": bool(r["correct"]), "correct_as_run": bool(r["correct_as_run"]),
                 "tokens": r["output_tokens"], "ttft_s": r["ttft_s"],
                 "tpot_ms": r["tpot_ms"], "e2el_s": r["e2el_s"],
                 "cluster": str(r["cluster"]), "batch_ttft_ms": r["batch_ttft_ms"],
                 "batch_tpot_ms": r["batch_tpot_ms"], "batch_e2el_ms": r["batch_e2el_ms"]}
+            if r.get("batch") is not None:
+                row["batch"] = str(r["batch"])
+                row["stage"] = r["stage"]
+                if r.get("eff_run") is not None:
+                    row["eff_run"] = int(r["eff_run"])
+            rows.setdefault(r["capture"], {})[(str(r["qid"]), int(r["run"]))] = row
     if not rows:
         raise CaptureError(f"{dataset_dir}: no parquet shards under data/")
 

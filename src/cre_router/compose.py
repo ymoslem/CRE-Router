@@ -109,13 +109,18 @@ class Routing:
     #: batch ``r`` is served once and paired with efficient run ``r``, so the grids
     #: hold the ``runs`` cells (r, r) instead of ``runs`` x ``runs``.
     strong_runs: int | None = None
+    #: The ``source_file`` of each accept-probability dump the routing reads in the
+    #: scores dataset's parquet, one per gated Stage 1 capture; lets ``cre compose``
+    #: take the parquet without ``--probs-source``.
+    probs_sources: tuple[str, ...] = ()
 
     @classmethod
     def from_json(cls, path: str | Path) -> "Routing":
         d = json.loads(Path(path).read_text())
         keys = {"tiers", "assign", "gated", "strong", "tau", "runs", "name",
                 "basis", "served", "strong_batch", "strong_runs"}
-        return cls(**{k: v for k, v in d.items() if k in keys})
+        return cls(**{k: v for k, v in d.items() if k in keys},
+                   probs_sources=tuple(d.get("probs_sources", ())))
 
 
 @dataclass(frozen=True)
