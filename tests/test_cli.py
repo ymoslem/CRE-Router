@@ -29,3 +29,16 @@ def test_fit_reports_and_resolves_a_crossover_near_tie(tmp_path, capsys):
     main(["fit", "--stats", str(path), "--budget", "14", "--crossover-tol", "auto"])
     tied = capsys.readouterr().out
     assert "{'0': 'Qwen', '1': 'Gemma'}" in tied and "lambda* = none" in tied
+
+
+def test_one_batch_rows_default_to_stage1_and_shuffle_by_seed():
+    from cre_router.cli import one_batch_rows
+
+    rows = [{"id": str(i), "cluster": i % 2} for i in range(20)]
+    a = one_batch_rows(rows, shuffle=7)
+    assert {r["stage"] for r in a} == {1} and "stage" not in rows[0]
+    assert a == one_batch_rows(rows, shuffle=7) and a != one_batch_rows(rows, shuffle=8)
+    assert sorted(r["id"] for r in a) == sorted(r["id"] for r in rows)
+    assert [r["id"] for r in one_batch_rows(rows)] == [r["id"] for r in rows]
+    mixed = [{"id": "a", "cluster": 0, "stage": 2, "eff_run": 0}, {"id": "b", "cluster": 0}]
+    assert "stage" not in one_batch_rows(mixed)[1]           # a staged file is left as given

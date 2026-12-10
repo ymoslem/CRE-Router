@@ -47,19 +47,18 @@ ones.
 
 The full workflow is driven by the `cre` CLI, one command per step:
 
-`cre cluster` → `cre evaluate` → `cre fit` → `cre qe-data` → `cre qe-train` → `cre serve`
+`cre cluster` → `cre evaluate --one-batch` → `cre stats` → `cre fit` → `cre qe-data` → `cre qe-train` → `cre serve`
 
 Serving (`cre serve`) switches between the live vLLM backends through [LiteLLM](https://github.com/BerriAI/litellm).
-Three commands sit outside this chain and work offline.
-`cre qe-cascade` replays a trained estimator over saved generations, to check it
+Four commands measure a fitted routing before it is deployed (see
+[Serving a routing on held-out questions](#serving-a-routing-on-held-out-questions)).
+`cre batches` writes the batches that serve a routing, each model receiving
+exactly its routed traffic as one batch.
+`cre qe-score` scores a gated model's answers with its estimator.
+`cre compose` measures the routing's Stage 1 and Stage 1 + 2 accuracy, TPOT and
+E2EL on the batches that were served, with no GPU; the paper's numbers come from it.
+`cre qe-cascade` replays an estimator over saved answers, as a quick check
 before serving.
-`cre stats` builds the stats file `cre fit` reads from saved captures, with no GPU.
-`cre compose` measures a routing's Stage 1 and Stage 1 + 2 accuracy, TPOT and
-E2EL on the batches that were served; use it for accurate results, and the
-paper's numbers come from it.
-`cre batches` writes the batches that serve a fitted routing with each model
-receiving exactly its routed traffic, as one batch (see
-[Serving a routing as deployed](#serving-a-routing-as-deployed)).
 
 The main commands and options are summarized in the following table. For full
 flags for any command, run:
@@ -71,11 +70,12 @@ cre <command> --help
 | Command | What it does | Input | Output | Key options |
 |---|---|---|---|---|
 | `cre cluster` | Embeds training queries and fits k-means centroids (k chosen by Silhouette) | JSONL of training queries | `centroids.npy` and `router.json`; `train_assignments.jsonl` | `--k`, `--embedding-model` |
-| `cre evaluate` | Runs each model per cluster through vLLM's benchmark, scores answers, averages per-cluster error and TPOT. This is the slowest step; cost scales with model size, output length, and `--runs`, and it runs once per model. | dataset JSONL, a running vLLM server, fitted centroids | per-model entry in the stats JSON; raw runs under `results/` | `--runs`, `--concurrency`, `--save-generations`, `--artifacts` |
+| `cre evaluate` | Serves a model through vLLM's benchmark and grades its answers. With `--one-batch` the whole file is one batch, as a deployed model receives it; this is the slowest step, and it runs once per model | dataset JSONL with clusters (or fitted centroids), a running vLLM server | a capture directory: answers, per-request latency, batch means | `--one-batch`, `--shuffle`, `--runs`, `--results-dir` |
 | `cre fit` | Pareto-prunes the pool, sweeps $\lambda$, selects $\lambda^{\ast}$ under the cost budget, and plans Stage 2: the escalation target and the clusters to gate | stats JSON, budget B or a rule point | routing table, $\lambda^{\ast}$ and the Stage 2 plan in `router.json`; prints which estimators to train next | `--budget` or `--rule` (one required), `--cost-metric`, `--error-tol`, `--escalate-to`, `--selection`, `--output` |
-| `cre qe-data` | Builds a gated model's estimator training data from its `cre evaluate` generations | the gated model's `*_generations.jsonl` on train and held-out questions | `train.jsonl` and `test.jsonl` for `cre qe-train` | `--train`, `--test`, `--out`, `--task` |
-| `cre qe-train` | Fine-tunes ModernBERT-base as the accept/escalate QE classifier | HF dataset of model outputs with correctness labels | QE classifier checkpoint | `--train-split`, `--eval-split`, `--learning-rate`, `--max-length` |
-| `cre qe-cascade` | Replays the trained QE over an efficient model's saved generations, composing per-cluster cascade accuracy and escalation counts | generations JSONL, the strong model's outcomes, a QE checkpoint | per-cluster cascade accuracy and escalations per run | `--clusters`, `--accept-threshold` |
+| `cre qe-data` | Builds a gated model's estimator training data from its training answers | the gated model's `*_generations.jsonl` | `train.jsonl` for `cre qe-train` | `--train`, `--task`, `--out` |
+| `cre qe-train` | Fine-tunes ModernBERT-base as the accept/escalate classifier; 5-fold cross-validation by question chooses the epoch count, and no test answer is read | a `cre qe-data` folder, or a Hub dataset | classifier checkpoint, `cv.json`, out-of-fold scores | `--dataset`, `--dataset-config`, `--max-length`, `--grad-accum` |
+| `cre qe-score` | Scores a gated model's answers with its estimator | the classifier, the gated model's `*_generations.jsonl` | accept probabilities, one row per answer, for `cre batches` and `cre compose` | `--classifier`, `--subfolder`, `--generations`, `--out` |
+| `cre qe-cascade` | Replays an estimator over saved answers, composing per-cluster cascade accuracy and escalation counts | generations JSONL, the strong model's outcomes, a classifier | per-cluster cascade accuracy and escalations per run | `--clusters`, `--accept-threshold` |
 | `cre stats` | Rebuilds per-cluster stats from saved captures, regrading every answer; prices a one-batch capture under any clustering of its questions | pool spec, captures directory or the released captures dataset | stats JSON for `cre fit` | `--pool`, `--captures`, `--dataset`, `--clusters` |
 | `cre batches` | Writes one batch per model holding exactly its routed traffic, then the strong model's batches with each run's escalations, and the routing spec `cre compose` reads | `router.json` from `cre fit`, each model's questions, accept probabilities | batch JSONL files, manifests with SHA-256, routing spec | `--router`, `--dataset`, `--prefix`, `--name`, `--probs` |
 | `cre compose` | Measures a routing's Stage 1 and Stage 1 + 2 accuracy, TPOT and E2EL from the batches that served it | routing spec, captures, accept probabilities | accuracy, TPOT, E2EL, escalations per run | `--routing`, `--dataset`, `--probs`, `--json` |
@@ -110,9 +110,9 @@ from the extras below.
 | Extra | Adds | For |
 |---|---|---|
 | (core) | numpy, scikit-learn, sentence-transformers, pyyaml, anyio | `cre cluster`, `cre fit`; always installed |
-| `data` | + pyarrow | `cre stats`, `cre compose` on the released datasets |
+| `data` | + pyarrow, datasets | `cre stats`, `cre compose` on the released datasets; `data/download.py` |
 | `serve` | + litellm, fastapi, uvicorn, httpx, torch, transformers | `cre serve`, the Stage 1 + Stage 2 cascade router (loads ModernBERT in-process) |
-| `qe` | + torch, transformers, datasets, accelerate | `cre qe-train`, `cre qe-eval` |
+| `qe` | + torch, transformers, datasets, accelerate | `cre qe-train`, `cre qe-score`, `cre qe-eval`, `cre qe-cascade` |
 | `eval` | + vllm | `cre evaluate`; also provides `vllm serve` for backends |
 | `full` | data + qe + serve + eval | the whole pipeline on one machine |
 
@@ -167,9 +167,9 @@ and measuring each model yourself, needs a GPU: see
 
 The section above reproduces a routing table from stats checked into the repo,
 and the one below serves a router built from one. This is the step that produces
-those stats in the first place: every model in the pool is run over your dataset
-and measured per cluster. It is the experiments path, and the slowest part of the
-pipeline.
+those stats in the first place: every model in the pool serves the whole
+training set as one batch, the load it carries once deployed, and is then priced
+per cluster. It is the experiments path, and the slowest part of the pipeline.
 
 Each model is measured while a vLLM server is serving it. Start the server in
 its own terminal, since it keeps running, with prefix caching off: every run
@@ -186,69 +186,70 @@ Then, in another terminal:
 # 0. fetch the training split
 python data/download.py --dataset ymoslem/AIME-clustered --split train --output data/aime_train.jsonl
 
-# 1. embed and cluster the training queries
-cre cluster --input data/aime_train.jsonl --output artifacts/aime
+# 1. cluster the training queries; --embeddings-field reuses the released
+#    embeddings, so the centroids reproduce the dataset's cluster column
+cre cluster --input data/aime_train.jsonl --embeddings-field embeddings --output artifacts/aime
 
-# 2. measure the served model (repeat per model, restarting the server for each)
-cre evaluate --task aime --model WeiboAI/VibeThinker-1.5B \
-    --dataset data/aime_train.jsonl --artifacts artifacts/aime \
-    --stats-out configs/aime_stats.json --runs 5 --save-generations
+# 2. measure the served model: the whole training set as one batch, five runs
+#    (repeat per model, restarting the server for each, with the same --shuffle seed)
+cre evaluate --one-batch --shuffle 0 --task aime --model WeiboAI/VibeThinker-1.5B \
+    --dataset data/aime_train.jsonl --artifacts artifacts/aime --runs 5 \
+    --results-dir captures/results_aime_vibe_WeiboAI_VibeThinker-1.5B
 
-# 3. compute the routing table, lambda* and the Stage 2 plan; it prints the
+# 3. price each cluster from the captures; the pool spec maps each model to its
+#    capture tag, here aime_vibe (see configs/pools/ for the format)
+cre stats --pool pool.json --captures captures --out configs/aime_stats.json
+
+# 4. compute the routing table, lambda* and the Stage 2 plan; it prints the
 #    escalation target and each gated model, which needs an estimator
 cre fit --stats configs/aime_stats.json --rule cpt50 --output artifacts/aime
 
-# 4. for each gated model, build its estimator data from the generations step 2
-#    saved, on the training questions and on held-out ones
+# 5. for each gated model, build its estimator data from the answers step 2 saved
 cre qe-data --task aime --out data/qe-vibethinker \
-    --train <VibeThinker train *_generations.jsonl> --test <held-out *_generations.jsonl>
+    --train captures/results_aime_vibe_WeiboAI_VibeThinker-1.5B/*_generations.jsonl
 
-# 5. train that estimator; 5-fold cross-validation, with folds split by question,
-#    chooses the number of epochs before the final model trains on every answer
-cre qe-train --dataset data/qe-vibethinker --output-dir qe-vibethinker \
-    --cv-folds 5 --group-column question --seed 42
+# 6. train that estimator; 5-fold cross-validation, with every answer to one
+#    question in the same fold, chooses the number of epochs, and the final model
+#    then trains on every answer
+cre qe-train --dataset data/qe-vibethinker --output-dir qe-vibethinker
 ```
 
-Each checkpoint from step 5 goes under `qe.classifiers` in the serving config,
+Each checkpoint from step 6 goes under `qe.classifiers` in the serving config,
 keyed by its gated model (see the next section).
 
-Each `cre evaluate` call appends that model's entry to the stats JSON, so a pool
-is measured by repeating step 2 once per model. `--save-generations` also writes
-the per-question outputs Stage 2 trains on, and is worth passing even if you only
-want Stage 1 today. [REPRODUCE.md](REPRODUCE.md) carries the full worked sequence,
-including the QE classifier stages.
+A capture is the directory `results_<tag>_<model id with / as _>` that step 2
+writes, and a pool spec names each model's capture by its tag. `--artifacts`
+gives each question its cluster from the fitted centroids when the file has no
+`cluster` column of its own; the released datasets carry one. The answers
+the run saves are what Stage 2 trains on, and they let every score be graded
+again later. [REPRODUCE.md](REPRODUCE.md) carries the full worked sequence for
+the paper's pools.
 
-### Serving a routing as deployed
+### Serving a routing on held-out questions
 
-By default `cre evaluate` serves each cluster as its own batch. A deployed model
-receives every cluster routed to it at once, and its cost per token rises with
-the context its server holds, so a batch of one cluster runs lighter than the
-traffic it stands for. With `--one-batch`, `cre evaluate` serves the whole file
-as one batch in the row order given, keeping each row's true cluster, and every
-cost is then measured per request under that load. The sequence below fits and
-measures a routing this way:
+A fitted routing is measured as it would be deployed: every model receives
+exactly the questions routed to it, as one batch, and the strong model then
+receives its own clusters together with each run's escalations. The sequence
+below serves a routing on held-out questions and measures both stages:
 
 ```bash
-# 1. each model serves the whole training set as one batch; rows need "stage": 1
-cre evaluate --one-batch --task telemath --model MODEL --dataset train_shuffled.jsonl ...
-# 2. per-cluster stats from those captures; --clusters prices another clustering
-cre stats --pool POOL --captures DIR --out stats.json
-cre stats --pool POOL --captures DIR --clusters train_k1.jsonl --out stats_k1.json
-# 3. fit; --selection exhaustive searches every assignment under the budget
-cre fit --stats stats.json --rule cpt50 --output artifacts/rt
-# 4. the Stage 1 batches: one per model, exactly its routed clusters
-cre batches --router artifacts/rt --dataset MODEL=test.jsonl ... \
+# 1. the Stage 1 batches: one per model, exactly its routed clusters
+cre batches --router artifacts/aime --dataset MODEL=test.jsonl ... \
     --prefix p --name rt --out batches/
-# 5. serve each with cre evaluate --one-batch, and score the gated models' answers
-# 6. the strong model's batches: its own clusters plus each run's escalations
-cre batches --router artifacts/rt --dataset MODEL=test.jsonl ... \
+# 2. serve each with cre evaluate --one-batch --runs 5, then score the gated model's answers
+cre qe-score --classifier qe-vibethinker --task aime \
+    --generations <its Stage 1 *_generations.jsonl> --out scores.jsonl
+# 3. the strong model's batches: its own clusters plus each run's escalations
+cre batches --router artifacts/aime --dataset MODEL=test.jsonl ... \
     --prefix p --name rt --out batches/ --probs scores.jsonl
-# 7. serve them, then measure the system on every batch it served
-cre compose --routing batches/rt_routing.json --captures DIR --probs scores.jsonl
+# 4. serve each strong batch once (cre evaluate --one-batch --runs 1), then measure
+cre compose --routing batches/rt_routing.json --captures captures --probs scores.jsonl
 ```
 
-Step 6 needs the scores of step 5's answers, since those are the answers the
-system escalates from.
+Each batch `batches/<tag>.jsonl` is served with
+`--results-dir captures/results_<tag>_<model id with / as _>`, so `cre compose`
+finds it by its tag. Strong batch `r` holds run `r`'s escalations and is served
+once, so each Stage 1 + 2 run pairs one efficient run with its own escalations.
 
 ### Near-ties
 
@@ -401,10 +402,17 @@ throughout.
   fields are ignored.
 - **Evaluation dataset** (`cre evaluate`): `prompt` (sent to the model),
   `answer` (ground truth), and optionally `cluster`. Without `cluster`, pass
-  `--artifacts` and each row is assigned to its nearest fitted centroid.
+  `--artifacts` and each row is assigned to its nearest fitted centroid. With
+  `--one-batch` a row also carries `stage`, 1 or 2 with the `eff_run` it
+  escalates from, as `cre batches` writes them; a file with no `stage` is
+  served as Stage 1.
 - **QE dataset** (`cre qe-train`, `cre qe-eval`): `question`, `full_output`
   (the model's completion), `num_tokens` (output length), and `decision_label`
-  (1 = accept, 0/2 = escalate). Matches the released `ymoslem/*-router` datasets.
+  (1 = accept, 0/2 = escalate), plus `qid` and `run`. `cre qe-data` writes it,
+  and `ymoslem/cre-router-estimator-data` releases the paper's, one configuration per estimator.
+- **Accept probabilities** (`cre batches --probs`, `cre compose --probs`): JSONL
+  with `qid`, `run` and `p_accept` per answer, as `cre qe-score` writes it, or
+  the parquet of `ymoslem/cre-decision-scores`.
 - **Model stats** (`cre fit`): JSON with `cluster_sizes`, an optional pool-level
   `error_tol`, and per-model `errors`
   and `cluster_tpot_ms`; see
@@ -416,13 +424,13 @@ throughout.
 - **Routing spec** (`cre compose`): JSON with `tiers` (model name to test
   capture), `assign` (cluster to model), `gated` (cluster to escalation batch
   stem, one batch `<stem>_r<run>` per run), `strong`, `tau` (default 0.5) and
-  `runs`; see [`configs/routings/`](configs/routings). `basis` is
-  `"per_cluster"` (the default: every cluster and every run's escalations served
-  as their own batches) or `"per_model"` (every model served its routed traffic
-  as one batch). A `per_model` spec adds `served` (the one-batch capture of each
-  model routed several clusters) and `strong_batch` (the stem of the strong
-  model's batches, run `r` holding its own clusters and run `r`'s escalations);
-  `cre batches` writes it.
+  `runs`; see [`configs/routings/`](configs/routings). `cre batches` writes it
+  with `basis` `"per_model"`: every model served its routed traffic as one batch.
+  It then adds `served` (the one-batch capture of each model routed several
+  clusters), `strong_batch` (the stem of the strong model's batches, run `r`
+  holding its own clusters and run `r`'s escalations) and `strong_runs` (1 when
+  each strong batch was served once). A spec without `basis` reads each cluster,
+  and each run's escalations, as its own batch.
 - **Serving config** (`cre serve`): YAML; see
   [`example_config_aime24.yaml`](src/cre_router/server/example_config_aime24.yaml).
 
@@ -453,7 +461,9 @@ cre-router/
 │   ├── cli.py                   the `cre` entry point
 │   ├── textutils.py             shared text helpers (strip reasoning blocks)
 │   ├── qe/                      Stage 2: QE classifier
-│   │   ├── train.py             fine-tune the accept/escalate classifier
+│   │   ├── data.py              estimator training data from generations (`cre qe-data`)
+│   │   ├── train.py             fine-tune the accept/escalate classifier (`cre qe-train`)
+│   │   ├── score.py             accept probabilities for answers (`cre qe-score`)
 │   │   ├── classifier.py        inference wrapper used by the router
 │   │   ├── cascade.py           replay the QE over saved generations (`cre qe-cascade`)
 │   │   └── evaluate.py          standalone QE metrics (`cre qe-eval`)
@@ -465,6 +475,7 @@ cre-router/
 │       ├── example_config_telemath.yaml  serving config (TeleMath, E2EL routing)
 │       └── example_config_telemath_tpot.yaml  serving config (TeleMath, TPOT routing)
 ├── configs/                     per-cluster stats for `cre fit`
+│   ├── clusters/                cluster assignments for `cre stats --clusters`
 │   ├── pools/                   pool specs for `cre stats`
 │   └── routings/                routing specs for `cre compose`
 ├── data/

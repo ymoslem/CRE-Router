@@ -116,7 +116,13 @@ def generations_path(tag: str, captures_dir: str | Path) -> Path:
                                      / "*_generations.jsonl"))
             if Path(g).parent.name[len(f"results_{tag}_"):].startswith(VENDORS)]
     if len(hits) != 1:
-        raise CaptureError(f"{tag}: expected one generations file, found {len(hits)}")
+        found = glob.glob(str(Path(captures_dir) / f"results_{tag}_*" / "*_generations.jsonl"))
+        hint = (f"; a capture directory is results_{tag}_<model id with / as _>, for a model "
+                f"from one of {', '.join(v.rstrip('_') for v in VENDORS)}"
+                if not hits and found else
+                f"; a capture directory is results_{tag}_<model id with / as _>, holding the "
+                f"files cre evaluate --results-dir writes" if not hits else "")
+        raise CaptureError(f"{tag}: expected one generations file, found {len(hits)}{hint}")
     return Path(hits[0])
 
 

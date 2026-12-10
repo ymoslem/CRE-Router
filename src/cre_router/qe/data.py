@@ -21,7 +21,7 @@ _WARNED: list[int] = []
 
 
 def qe_row(gen: dict, task: str | None = None) -> dict:
-    """One generation row -> one QE example (columns match ymoslem/*-router).
+    """One generation row -> one QE example, in the schema ``cre qe-train`` reads.
 
     ``task`` names an entry in ``cre_router.evaluate.TASKS``. When given, the
     label and the extracted answer are recomputed from ``full_output`` with the
@@ -92,15 +92,19 @@ def _write_jsonl(rows: list[dict], path: Path) -> None:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
 
-def build(train_files: list[str], test_files: list[str], out_dir: str,
+def build(train_files: list[str], test_files: list[str] | None, out_dir: str,
           task: str | None = None) -> dict[str, int]:
-    """Write ``{out_dir}/train.jsonl`` and ``test.jsonl``; return split sizes.
+    """Write ``{out_dir}/train.jsonl`` and, given test files, ``test.jsonl``; return split sizes.
 
-    ``task`` regrades every answer from ``full_output``, as in ``qe_row``.
+    ``cre qe-train`` reads only the training split; a test split serves
+    ``cre qe-eval`` and ``cre qe-train --cv-folds 0``. ``task`` regrades every
+    answer from ``full_output``, as in ``qe_row``.
     """
     out = Path(out_dir)
     sizes = {}
-    for split, files in (("train", train_files), ("test", test_files)):
+    for split, files in (("train", train_files), ("test", test_files or [])):
+        if split == "test" and not files:
+            continue
         rows: list[dict] = []
         dropped = 0
         for f in files:

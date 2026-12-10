@@ -139,7 +139,7 @@ def write_plan(out_dir: str | Path, prefix: str, name: str, assign: Mapping[str,
                probs: Mapping[tuple[str, int], Mapping] | None = None,
                tau: float = 0.5, runs: int = 5, seed: int = 0,
                stage1_tags: Mapping[str, str] | None = None,
-               strong_runs: int | None = None) -> dict:
+               strong_runs: int | None = 1) -> dict:
     """Write a routing's batches, their manifest and, when complete, its routing file.
 
     Tags are ``<prefix>_s1_<name>_<model>`` for Stage 1 and
@@ -157,8 +157,9 @@ def write_plan(out_dir: str | Path, prefix: str, name: str, assign: Mapping[str,
     plans whose Stage 1 batches were built elsewhere (deduplicated across
     routings, for example); the call then writes only the strong model's batches
     and the routing file, which names those tags. ``strong_runs`` is recorded in
-    the routing file: 1 when each strong batch is served once and paired with its
-    efficient run (:class:`cre_router.compose.Routing`).
+    the routing file: 1 (the default) when each strong batch is served once and
+    paired with its efficient run, ``runs`` when each is served as often as the
+    efficient models, None to leave it out (:class:`cre_router.compose.Routing`).
     """
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

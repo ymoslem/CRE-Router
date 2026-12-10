@@ -1,23 +1,24 @@
 """``cre`` command-line interface.
 
   cre cluster     embed training queries, select k, fit centroids
-  cre evaluate    measure per-cluster accuracy, TPOT and E2EL for a model (requires [eval])
+  cre evaluate    serve a model and capture its answers and latency (requires [eval])
   cre fit         Pareto-prune the pool, sweep lambda, select lambda* for a budget,
                   and plan Stage 2: the escalation target and the gated clusters
-  cre qe-data     build an estimator's training data from cre evaluate generations
+  cre qe-data     build a gated model's estimator training data from its graded answers
   cre qe-train    fine-tune the accept/escalate QE classifier (requires [qe])
   cre qe-eval     evaluate a trained QE classifier on a split (requires [qe])
+  cre qe-score    accept probabilities for a gated model's answers (requires [qe])
   cre qe-cascade  replay a QE classifier over saved generations (requires [qe])
   cre serve       run the cascade router (requires [serve])
   cre stats       build the stats file cre fit reads from saved captures
   cre compose     measure Stage 1 and Stage 1 + 2 on the batches that were served
   cre batches     write the batches that serve a fitted routing, one per model
 
-End to end: cluster -> evaluate (per model) -> fit -> qe-data -> qe-train -> serve.
-Offline, from saved captures: stats -> fit -> compose.
-Serving a routing as deployed: evaluate --one-batch (whole training set, per model)
--> stats -> fit -> batches -> evaluate --one-batch -> score the gated answers
--> batches --probs -> evaluate --one-batch -> compose.
+End to end: cluster -> evaluate --one-batch (per model) -> stats -> fit -> qe-data
+-> qe-train -> serve.
+Measuring a routing on held-out questions: batches -> evaluate --one-batch -> qe-score
+-> batches --probs -> evaluate --one-batch --runs 1 -> compose.
+Offline, from the released captures: stats -> fit -> compose.
 """
 
 from __future__ import annotations
@@ -210,8 +211,8 @@ def cmd_fit(args: argparse.Namespace) -> None:
         for model, clusters in plan.estimators.items():
             print(f"  gate {', '.join('C' + c for c in clusters)}: train an estimator on "
                   f"{model}'s answers")
-        print("Next, for each gated model: cre qe-data on its cre evaluate generations, "
-              "then cre qe-train on the result")
+        print("Next, for each gated model: cre qe-data on its training answers, then "
+              "cre qe-train on the result")
 
     if args.output:
         out_dir = Path(args.output)
@@ -352,9 +353,12 @@ def cmd_batches(args: argparse.Namespace) -> None:
     print(f"wrote the {step} batches for {args.name} to {args.out}")
     if art.gated_clusters and probs is None:
         print("next: serve them with cre evaluate --one-batch, score the gated models' "
-              "answers, and run cre batches again with --probs")
+              "answers with cre qe-score, and run cre batches again with --probs")
     elif "strong_batch" in routing or not art.gated_clusters:
         print(f"routing file: {Path(args.out) / (args.name + '_routing.json')}")
+        if "strong_batch" in routing:
+            print(f"next: serve each strong batch with cre evaluate --one-batch "
+                  f"--runs {routing.get('strong_runs') or routing['runs']}, then cre compose")
 
 
 def cmd_stats(args: argparse.Namespace) -> None:
@@ -388,6 +392,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         save_raw_measurements,
     )
 
+    if not args.stats_out and not getattr(args, "one_batch", False):
+        raise SystemExit("--stats-out is required without --one-batch")
     task = TASKS[args.task]
     # The cap belongs to the task so every capture of a benchmark is capped
     # alike. One case defeats that: a model whose whole context is smaller than
@@ -414,6 +420,10 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
                 "them via the fitted centroids"
             )
         _assign_clusters_into(dataset, args.artifacts, args.text_field)
+    if getattr(args, "one_batch", False):
+        dataset = one_batch_rows(dataset, args.shuffle)
+    elif args.shuffle is not None:
+        raise SystemExit("--shuffle orders a one-batch run; pass it with --one-batch")
 
     print(
         f"Evaluating {args.model} on {args.task}: {len(dataset)} queries across "
@@ -480,7 +490,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     entry["one_batch"] = bool(getattr(args, "one_batch", False))
     sizes = ({ONE_BATCH: len(dataset)} if getattr(args, "one_batch", False)
              else cluster_sizes(dataset))
-    merge_model_into_stats(args.stats_out, args.model, entry, sizes)
+    if args.stats_out:
+        merge_model_into_stats(args.stats_out, args.model, entry, sizes)
 
     print(f"\nPer-cluster results for {args.model}:")
     e2el = entry.get("cluster_e2el_ms", {})
@@ -499,7 +510,29 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     print(f"Per-question:     {outcomes_path}")
     if generations_path is not None:
         print(f"Generations:      {generations_path}")
-    print(f"Updated stats:    {args.stats_out}")
+    if args.stats_out:
+        print(f"Updated stats:    {args.stats_out}")
+    else:
+        print(f"Next: cre stats --pool <pool spec> --captures {Path(args.results_dir).parent} "
+              f"prices each cluster from this capture")
+
+
+def one_batch_rows(dataset: list[dict], shuffle: int | None = None) -> list[dict]:
+    """The rows of a one-batch run, in serving order.
+
+    A file with no ``stage`` on any row is a measurement of the whole set, so every
+    row becomes a Stage 1 request. ``shuffle`` reorders the rows with that seed,
+    so the batch does not arrive grouped by cluster.
+    """
+    rows = [dict(r) for r in dataset]
+    if all("stage" not in r for r in rows):
+        for r in rows:
+            r["stage"] = 1
+    if shuffle is not None:
+        import random
+
+        random.Random(shuffle).shuffle(rows)
+    return rows
 
 
 def _assign_clusters_into(dataset: list[dict], artifacts_dir: str, text_field: str) -> None:
@@ -521,7 +554,8 @@ def cmd_qe_data(args: argparse.Namespace) -> None:
     from cre_router.qe.data import build
 
     sizes = build(args.train, args.test, args.out, task=args.task)
-    print(f"Wrote {args.out}/train.jsonl ({sizes['train']}) and test.jsonl ({sizes['test']})")
+    print(f"Wrote {args.out}/train.jsonl ({sizes['train']})"
+          + (f" and test.jsonl ({sizes['test']})" if "test" in sizes else ""))
     print(f"Next: cre qe-train --dataset {args.out} --output-dir <checkpoint dir>")
 
 
@@ -529,6 +563,26 @@ def cmd_qe_train(args: argparse.Namespace, extra: list[str]) -> None:
     from cre_router.qe.train import main as qe_train_main
 
     qe_train_main(extra)
+
+
+def cmd_qe_score(args: argparse.Namespace) -> None:
+    from cre_router.qe import QEClassifier
+    from cre_router.qe.score import read_generations, score_generations, write_scores
+
+    if Path(args.out).exists():
+        raise SystemExit(f"{args.out} exists")
+    generations = read_generations(args.generations)
+    if not generations:
+        raise SystemExit("no generations to score")
+    classifier = QEClassifier(model_name=args.classifier, subfolder=args.subfolder or "",
+                              base_tokenizer=args.base_tokenizer, max_length=args.max_length)
+    try:
+        rows = score_generations(generations, classifier, task=args.task, batch_size=args.batch_size)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
+    write_scores(rows, args.out)
+    print(f"Wrote {len(rows)} accept probabilities to {args.out}")
+    print(f"Next: cre batches ... --probs {args.out}")
 
 
 def cmd_qe_cascade(args: argparse.Namespace) -> None:
@@ -549,6 +603,7 @@ def cmd_qe_cascade(args: argparse.Namespace) -> None:
 
     classifier = QEClassifier(
         model_name=args.classifier,
+        subfolder=args.subfolder or "",
         base_tokenizer=args.base_tokenizer,
         accept_threshold=args.accept_threshold,
         max_length=args.max_length,
@@ -574,8 +629,10 @@ def cmd_serve(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="cre", description="Cluster, Route, Escalate: cost-aware LLM routing.",
-        epilog="End to end: cluster -> evaluate (per model) -> fit -> qe-data -> "
-               "qe-train -> serve. Offline, from saved captures: stats -> fit -> compose.")
+        epilog="End to end: cluster -> evaluate --one-batch (per model) -> stats -> fit -> "
+               "qe-data -> qe-train -> serve. Measuring a routing: batches -> evaluate "
+               "--one-batch -> qe-score -> batches --probs -> evaluate --one-batch --runs 1 "
+               "-> compose. Offline, from the released captures: stats -> fit -> compose.")
     parser.add_argument("--version", action="version", version=f"cre {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -600,14 +657,17 @@ def main(argv: list[str] | None = None) -> None:
 
     p = command(
         "evaluate",
-        "measure per-cluster accuracy, TPOT and E2EL for one model "
+        "serve one model through vLLM's benchmark and capture its graded answers and "
+        "per-request latency; with --one-batch the whole file is one batch, as deployed "
         "(requires [eval] + a running vLLM server, started with --no-enable-prefix-caching)",
     )
     p.add_argument("--task", required=True, choices=sorted(TASKS),
                    help="dataset task")
     p.add_argument("--model", required=True, help="served model name (stats key and vLLM model id)")
     p.add_argument("--dataset", required=True, help="JSONL with prompt, answer[, cluster]")
-    p.add_argument("--stats-out", required=True, help="stats JSON to create/update")
+    p.add_argument("--stats-out", default=None,
+                   help="stats JSON to create/update; required without --one-batch. A one-batch "
+                        "run is priced per cluster by cre stats from its capture instead")
     p.add_argument("--host", default="127.0.0.1", help="running vLLM server host")
     p.add_argument("--port", type=int, default=8000, help="running vLLM server port")
     p.add_argument("--artifacts", default=None, help="artifacts dir for cluster assignment if dataset lacks 'cluster'")
@@ -617,10 +677,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--concurrency", type=int, default=32, help="vLLM benchmark max concurrency")
     p.add_argument(
         "--one-batch", action="store_true",
-        help="serve every row as ONE batch instead of one batch per cluster: a "
-             "model's whole routed traffic, Stage 1 clusters and escalations "
-             "together. Rows need their true cluster, a stage (1 or 2) and, for "
-             "stage 2, eff_run; all three are kept in the generations")
+        help="serve every row as ONE batch, in file order, instead of one batch per "
+             "cluster: a model's whole routed traffic, Stage 1 clusters and escalations "
+             "together, as deployed. Rows need their true cluster (or --artifacts), and "
+             "a stage (1 or 2) and, for stage 2, eff_run, as cre batches writes them; a "
+             "file with no stage is served as Stage 1. All three are kept in the "
+             "generations")
+    p.add_argument(
+        "--shuffle", type=int, default=None, metavar="SEED",
+        help="with --one-batch, shuffle the rows with this seed before serving, so the "
+             "batch does not arrive ordered by cluster; give every model the same seed")
     p.add_argument(
         "--max-output-tokens", type=int, default=None,
         help="lower the task's output cap for this run, for a model whose context "
@@ -715,12 +781,13 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--output", default=None, help="artifacts directory to update")
     p.set_defaults(func=cmd_fit)
 
-    p = command("qe-data", "build an estimator's training data from cre evaluate generations")
+    p = command("qe-data", "build a gated model's estimator training data from its graded answers")
     p.add_argument("--train", nargs="+", required=True,
                    help="the gated model's *_generations.jsonl on the training questions")
-    p.add_argument("--test", nargs="+", required=True,
-                   help="the gated model's *_generations.jsonl on the held-out questions")
-    p.add_argument("--out", required=True, help="directory for train.jsonl and test.jsonl")
+    p.add_argument("--test", nargs="+", default=None,
+                   help="optional: the gated model's *_generations.jsonl on held-out questions, "
+                        "for cre qe-eval; cre qe-train reads only the training split")
+    p.add_argument("--out", required=True, help="directory for train.jsonl (and test.jsonl)")
     p.add_argument("--task", choices=sorted(TASKS), default=None,
                    help="regrade every answer from full_output with this task's grader; "
                         "without it the stored verdict is copied")
@@ -755,9 +822,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--stage1-tag", action="append", default=None, metavar="MODEL=TAG",
                    help="a Stage 1 capture served already, once per model; then only the "
                         "strong model's batches and the routing spec are written")
-    p.add_argument("--strong-runs", type=int, default=None,
-                   help="runs to serve of each strong batch, recorded in the routing spec: "
-                        "1 pairs strong batch r with efficient run r (default: --runs)")
+    p.add_argument("--strong-runs", type=int, default=1,
+                   help="times each strong batch is served, recorded in the routing spec: 1 "
+                        "serves strong batch r once and pairs it with efficient run r; "
+                        "--runs serves every strong batch as often as the efficient models")
     p.add_argument("--probs-source", default=None, help="source_file within a parquet --probs")
     p.add_argument("--tau", type=float, default=0.5, help="escalate unless p_accept > 0.5 and p_accept >= tau, the serving classifier's rule (default 0.5)")
     p.add_argument("--runs", type=int, default=5, help="efficient-model runs, one strong batch each")
@@ -795,12 +863,31 @@ def main(argv: list[str] | None = None) -> None:
         add_help=False,
     )
 
+    p = command("qe-score", "accept probabilities for a gated model's answers, as cre batches "
+                            "--probs and cre compose --probs read them (requires [qe])")
+    p.add_argument("--classifier", required=True, help="the gated model's estimator: a Hub id or a folder")
+    p.add_argument("--subfolder", default=None,
+                   help="one estimator inside a repository that holds several, e.g. tm1x_e2b "
+                        "in ymoslem/cre-router-estimators-cv")
+    p.add_argument("--generations", nargs="+", required=True,
+                   help="the gated model's *_generations.jsonl from cre evaluate, every run")
+    p.add_argument("--out", required=True, help="JSONL to write, one row per answer")
+    p.add_argument("--task", choices=sorted(TASKS), default=None,
+                   help="regrade every answer from full_output with this task's grader")
+    p.add_argument("--base-tokenizer", default=None,
+                   help="defaults to the checkpoint's own tokenizer")
+    p.add_argument("--max-length", type=int, default=4096,
+                   help="the estimator's training length: 4096 for AIME and TeleMath, 512 for TeleQnA")
+    p.add_argument("--batch-size", type=int, default=32, help="classifier batch size")
+    p.set_defaults(func=cmd_qe_score)
+
     p = command(
         "qe-cascade",
         "run the QE classifier over an efficient model's generations and "
         "compose per-cluster cascade accuracy + escalation counts (requires [qe])",
     )
     p.add_argument("--classifier", required=True, help="trained QE checkpoint")
+    p.add_argument("--subfolder", default=None, help="one estimator inside a repository that holds several")
     p.add_argument("--generations", required=True,
                    help="efficient model's *_generations.jsonl (qid, cluster, run, correct, full_output, num_tokens)")
     p.add_argument("--strong-outcomes", required=True,

@@ -2,8 +2,8 @@
 """Download the paper's datasets from the HuggingFace Hub as JSONL files.
 
 Usage:
-    python data/download.py --dataset ymoslem/AIME-router
-    python data/download.py --dataset ymoslem/AIME-router --split train --output data/aime_train.jsonl
+    python data/download.py --dataset ymoslem/AIME-clustered
+    python data/download.py --dataset ymoslem/AIME-clustered --split train --output data/aime_train.jsonl
 """
 
 from __future__ import annotations

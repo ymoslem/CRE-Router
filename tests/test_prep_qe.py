@@ -100,3 +100,19 @@ def test_regrading_matches_the_runs_own_grader_when_gold_is_a_string():
            "num_tokens": 9, "qid": "1", "run": 0, "correct": True}
     assert qe_row(gen, task="aime")["decision_label"] == 1
     assert qe_row({**gen, "ground_truth_answer": "201"}, task="aime")["decision_label"] == 0
+
+
+def test_build_without_a_test_split_writes_only_train(tmp_path):
+    import json
+    import warnings
+
+    from cre_router.qe.data import build
+
+    g = tmp_path / "g.jsonl"
+    g.write_text(json.dumps({"qid": "a", "run": 0, "prompt": "Q", "full_output": "x",
+                             "num_tokens": 1, "correct": True}) + "\n")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        sizes = build([str(g)], None, str(tmp_path / "out"))
+    assert sizes == {"train": 1}
+    assert (tmp_path / "out" / "train.jsonl").exists() and not (tmp_path / "out" / "test.jsonl").exists()

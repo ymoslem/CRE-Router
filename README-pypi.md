@@ -32,10 +32,10 @@ available through the `serve`, `qe`, `eval` and `data` extras; see the
 
 The workflow is driven by the `cre` CLI, one stage per step:
 
-`cre cluster` → `cre evaluate` → `cre fit` → `cre qe-data` → `cre qe-train` → `cre serve`
+`cre cluster` → `cre evaluate --one-batch` → `cre stats` → `cre fit` → `cre qe-data` → `cre qe-train` → `cre serve`
 
-Offline, from saved captures: `cre stats` → `cre fit` → `cre compose`.
-Serving a routing as deployed, one batch per model: `cre evaluate --one-batch` → `cre stats` → `cre fit` → `cre batches` → `cre evaluate --one-batch` → `cre compose`.
+Measuring a routing on held-out questions: `cre batches` → `cre evaluate --one-batch` → `cre qe-score` → `cre batches --probs` → `cre evaluate --one-batch` → `cre compose`.
+Offline, from the released captures: `cre stats` → `cre fit` → `cre compose`.
 
 Run `cre <stage> --help` for options. Runnable end-to-end quickstarts (a
 no-GPU routing-table demo and a full serving walkthrough) are in the

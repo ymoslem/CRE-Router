@@ -41,11 +41,13 @@ def test_folds_must_report_every_epoch():
         choose_epoch([[0.5, 0.6], [0.5]])
 
 
-def test_cv_flags_parse_and_default_off():
+def test_defaults_are_the_paper_setting():
     args = build_parser().parse_args(["--dataset", "d", "--output-dir", "o"])
-    assert args.cv_folds == 0 and args.group_column == "question"
-    args = build_parser().parse_args(["--dataset", "d", "--output-dir", "o", "--cv-folds", "5"])
-    assert args.cv_folds == 5
+    assert args.cv_folds == 5 and args.group_column == "question"
+    assert args.learning_rate == 2e-5 and args.seed == 42 and args.epochs == 10
+    assert args.batch_size == 64 and args.dataset_config is None
+    args = build_parser().parse_args(["--dataset", "d", "--output-dir", "o", "--cv-folds", "0"])
+    assert args.cv_folds == 0
 
 
 def test_grad_accum_defaults_to_one():

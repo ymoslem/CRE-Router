@@ -34,7 +34,7 @@ A pool spec names each model's capture::
 
 Usage::
 
-    cre stats --pool configs/pools/telemath_1xA100_Sep2026.json --dataset DIR --out stats.json
+    cre stats --pool configs/pools/telemath_1xA100_wholetrain_Nov2026.json --dataset DIR --out stats.json
     cre stats --pool POOL --captures DIR --clusters train_k2.jsonl --out stats_k2.json
 """
 from __future__ import annotations

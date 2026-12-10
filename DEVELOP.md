@@ -19,7 +19,7 @@ you point them at a GPU/server via environment variables, e.g.:
 
 ```bash
 # QE classifier load + predict
-CRE_TEST_QE_CHECKPOINT=ymoslem/ModernBERT-base-AIME-24-25-26-router-qe-binary-vibethinker1.5b-5runs_1eval-10ep-lr5e-05 \
+CRE_TEST_QE_CHECKPOINT=ymoslem/cre-router-estimators-cv CRE_TEST_QE_SUBFOLDER=aime1x_vibe \
   pytest -m integration
 # vLLM measurement (needs a running `vllm serve <model>`)
 CRE_TEST_VLLM_MODEL=WeiboAI/VibeThinker-1.5B pytest -m integration

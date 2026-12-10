@@ -2,8 +2,8 @@
 
 Runs the accept/escalate classifier over a dataset split of model outputs and
 reports the classification metrics (accuracy, macro-F1, per-class scores, and
-the confusion matrix with false-positive / false-negative counts) used in the
-paper's QE cascade appendices. Requires the ``qe`` extra.
+the confusion matrix with false-positive / false-negative counts). Requires the
+``qe`` extra.
 
 Exposed as ``cre qe-eval``.
 """
@@ -87,8 +87,12 @@ def evaluate_split(classifier, dataset_split, batch_size: int = 32) -> tuple[lis
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="cre qe-eval", description="evaluate a trained QE classifier on its own (requires [qe])",
                                      formatter_class=HelpFormatter)
-    parser.add_argument("--classifier", required=True, help="trained QE checkpoint")
-    parser.add_argument("--dataset", required=True, help="HF dataset of model outputs")
+    parser.add_argument("--classifier", required=True, help="trained QE checkpoint: a Hub id or a folder")
+    parser.add_argument("--subfolder", default=None,
+                        help="one estimator inside a repository that holds several, e.g. tm1x_e2b "
+                             "in ymoslem/cre-router-estimators-cv")
+    parser.add_argument("--dataset", required=True,
+                        help="graded model outputs: a directory from cre qe-data, or a Hub dataset id")
     parser.add_argument("--split", required=True, help="dataset split to evaluate")
     parser.add_argument("--base-tokenizer", default=None,
                         help="defaults to the checkpoint itself, which ships its own tokenizer; "
@@ -106,6 +110,7 @@ def main(argv: list[str] | None = None) -> None:
 
     classifier = QEClassifier(
         model_name=args.classifier,
+        subfolder=args.subfolder or "",
         base_tokenizer=args.base_tokenizer,
         accept_threshold=args.accept_threshold,
         max_length=args.max_length,

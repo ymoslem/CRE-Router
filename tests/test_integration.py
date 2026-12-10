@@ -5,6 +5,7 @@ a trained QE classifier and running vLLM's benchmark. Enable them by setting
 the environment variables below and running ``pytest -m integration``.
 
   CRE_TEST_QE_CHECKPOINT   a QE classifier checkpoint (HF id or local path)
+  CRE_TEST_QE_SUBFOLDER    one estimator inside a repository that holds several
   CRE_TEST_VLLM_MODEL      a model id served by a running vLLM server
   CRE_TEST_VLLM_HOST       vLLM host (default 127.0.0.1)
   CRE_TEST_VLLM_PORT       vLLM port (default 8000)
@@ -26,7 +27,8 @@ def test_qe_classifier_roundtrip():
 
     classifier = QEClassifier(
         model_name=os.environ["CRE_TEST_QE_CHECKPOINT"],
-        base_tokenizer=os.environ.get("CRE_TEST_QE_TOKENIZER", "answerdotai/ModernBERT-base"),
+        subfolder=os.environ.get("CRE_TEST_QE_SUBFOLDER", ""),
+        base_tokenizer=os.environ.get("CRE_TEST_QE_TOKENIZER"),
         max_length=512,
     )
     decision = classifier.predict("What is 2 + 2?", "Answer: 4", 4)

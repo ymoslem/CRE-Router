@@ -55,15 +55,16 @@ def test_the_plan_is_written_in_two_steps_and_compose_accepts_it(tmp_path):
     routing = Routing.from_json(tmp_path / "rt_routing.json")
     assert routing.basis == "per_model" and routing.strong_batch == "x_s12_rt_s"
     assert routing.gated == {"1": "x_s12_rt_s"}
+    assert routing.strong_runs == 1                              # each strong batch served once
 
-    # Serve every batch (one row per question and run) and compose from the result.
+    # Serve every batch, Stage 1 for every run and each strong batch once, and compose.
     def served(tag):
         rows = [json.loads(line) for line in (tmp_path / f"{tag}.jsonl").open()]
         return {(r["id"], s): {"correct": r["prompt"].startswith("S:"), "tokens": 3,
                                "tpot_ms": 10.0, "e2el_s": 1.0, "ttft_s": 0.1,
                                "cluster": r["cluster"], "batch": "all", "stage": r["stage"],
                                **({"eff_run": r["eff_run"]} if "eff_run" in r else {})}
-                for r in rows for s in range(RUNS)}
+                for r in rows for s in range(1 if "_s12_" in tag else RUNS)}
     res = compose(routing, served, probs())
     assert res.escalated_per_run == {"1": [1, 1]}
     assert res.stage1[0] == pytest.approx(0.5) and res.stage1plus2[0] == pytest.approx(0.75)
@@ -100,7 +101,8 @@ def test_cre_batches_reads_the_fit_artifacts(tmp_path):
     pp = tmp_path / "p.jsonl"
     pp.write_text("".join(json.dumps({"qid": q, "run": r, **v}) + "\n" for (q, r), v in probs().items()))
     main(args + ["--probs", str(pp), "--runs", str(RUNS)])
-    assert Routing.from_json(tmp_path / "out" / "rt_routing.json").strong_batch == "x_s12_rt_s"
+    written = Routing.from_json(tmp_path / "out" / "rt_routing.json")
+    assert written.strong_batch == "x_s12_rt_s" and written.strong_runs == 1
 
 
 def test_strong_batches_for_stage1_captures_served_elsewhere(tmp_path):

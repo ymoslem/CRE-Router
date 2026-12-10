@@ -30,7 +30,8 @@ from cre_router.routing import (
     selection_margins,
 )
 
-CONFIGS = Path(__file__).parent.parent / "configs"
+#: Measured per-cluster statistics, frozen as fixtures for the routing math.
+CONFIGS = Path(__file__).parent / "fixtures"
 
 V = "VibeThinker-1.5B"
 Q = "Qwen3-30B-A3B"
@@ -466,11 +467,24 @@ class TestErrorTolerance:
             error_tol_from_stats({"error_tol": -0.001})
 
     def test_the_shipped_configs_are_unchanged_by_the_tolerance(self):
-        """The published claim: on every pool in this repo the tolerance selects
-        exactly what an exact comparison selects."""
-        root = Path(__file__).resolve().parents[1]
-        for name in (*TWO_CARD.values(), *ONE_CARD.values()):
-            stats = json.loads((root / "configs" / name).read_text())
+        """On every measured pool shipped in configs/ the tolerance selects exactly
+        what an exact comparison selects. The one exception is TeleQnA's k = 1
+        ablation, where averaging over clusters brings Gemma4-E4B within the
+        tolerance of a cheaper model, so the tolerance prunes it."""
+        shipped = sorted((Path(__file__).resolve().parents[1] / "configs").glob("*_stats_*.json"))
+        assert len(shipped) == 12
+        pruned_by_tol = {"teleqna_stats_1xA100_wholetrain_k1_Nov2026.json",
+                         "teleqna_stats_2xA100_wholetrain_k1_Nov2026.json"}
+        for path in shipped:
+            name = path.name
+            stats = json.loads(path.read_text())
+            if name in pruned_by_tol:
+                for metric in ("tpot", "e2el"):
+                    models, _ = models_from_stats(stats, metric)
+                    exact = {m.name for m in pareto_prune(models, 0.0)[0]}
+                    tol = {m.name for m in pareto_prune(models, DEFAULT_ERROR_TOL)[0]}
+                    assert exact - tol == {"Gemma4-E4B"} and tol <= exact, (name, metric)
+                continue
             assert stats["error_tol"] == DEFAULT_ERROR_TOL, name
             for metric in ("tpot", "e2el"):
                 try:

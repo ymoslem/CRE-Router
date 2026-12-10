@@ -22,11 +22,13 @@ stronger model.
 
 The stages map onto the `cre` commands:
 
-- **Stage 1.** Cluster the training queries (`cre cluster`), measure each
-  model per cluster (`cre evaluate`), then fit the routing table and
-  $\lambda^*$ (`cre fit`).
-- **Stage 2.** Train and evaluate the accept/escalate classifier
-  (`cre qe-train`, `cre qe-eval`).
+- **Stage 1.** Cluster the training queries (`cre cluster`), serve each model
+  the whole training split as one batch (`cre evaluate --one-batch`), price
+  each cluster from those captures (`cre stats`), then fit the routing table
+  and $\lambda^*$ (`cre fit`).
+- **Stage 2.** Build each gated model's training data (`cre qe-data`), train
+  its accept/escalate classifier (`cre qe-train`), and score answers with it
+  (`cre qe-score`).
 - **Both stages, measured.** `cre stats` rebuilds the per-cluster statistics
   from saved captures, and `cre compose` prices a routing, with its
   escalations, on the batches that were actually served.
@@ -155,20 +157,19 @@ measured cost differs from this estimate.
 
 ### Configuration names
 
-Cost is a property of the serving setup, so every config names the
-configuration that produced it, and there is no basis-less default. The
-`wholetrain_Nov2026` files above are the ones this version of the paper reads.
-The `Sep2026` and `Oct2026` files belong to an earlier version, in which each
-cluster was served as its own batch, and are kept for reference:
+Cost is a property of the serving setup, so every config names the setup that
+produced it, and there is no basis-less default. `1xA100` and `2xA100` name the
+card count, and `wholetrain_Nov2026` the measurement: the whole training split
+served as one batch per model, at concurrency 32 under vLLM 0.19.0 with prefix
+caching off.
 
-| config | basis |
+| path | contents |
 | --- | --- |
-| `*_1xA100_wholetrain_Nov2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, prefix caching off, whole training split as one batch per model |
-| `*_2xA100_wholetrain_Nov2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, prefix caching off, whole training split as one batch per model |
-| `*_1xA100_Sep2026.json` | 1 x A100 SXM 80 GB at concurrency 32, vLLM 0.19.0, one batch per cluster |
-| `*_2xA100_Sep2026.json` | 2 x A100 SXM 80 GB (tensor parallel 2) at concurrency 32, vLLM 0.19.0, one batch per cluster |
-| `teleqna_*_1xA100_Oct2026.json` | as `1xA100_Sep2026`, served with prefix caching off |
-| `teleqna_*_2xA100_Oct2026.json` | as `2xA100_Sep2026`, served with prefix caching off |
+| `configs/<benchmark>_stats_<cards>_wholetrain_Nov2026.json` | per-cluster statistics, read by `cre fit` |
+| `configs/<benchmark>_stats_<cards>_wholetrain_k1_Nov2026.json`, `..._k2_...` | the same measurements under k = 1 and k = 2 clusters |
+| `configs/pools/` | the capture behind each model, read by `cre stats` |
+| `configs/clusters/` | cluster assignments for `cre stats --clusters` |
+| `configs/routings/` | fitted routings on the test split, read by `cre compose` |
 
 ## Test-split results from the released data (no GPU)
 
@@ -293,51 +294,85 @@ measured cost comes out lower.
 vllm serve Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 --port 8000 --max-model-len 45000 --no-enable-prefix-caching
 ```
 
-Each model serves the whole training split as one batch, five times:
+Each model serves the whole training split as one batch, five times, in the
+same shuffled order:
 
 ```bash
-cre evaluate --one-batch --task telemath --model Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 \
-    --dataset data/telemath_train_shuffled.jsonl --runs 5 --save-generations \
-    --stats-out stats/telemath_onebatch_stats.json
+cre evaluate --one-batch --shuffle 0 --task telemath --model Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 \
+    --dataset data/telemath_train.jsonl --artifacts artifacts/telemath --runs 5 \
+    --results-dir captures/results_tm1x_q30b_Qwen_Qwen3-30B-A3B-Thinking-2507-FP8
 ```
 
-With `--one-batch`, `cre evaluate` serves the file in the row order given, so
-shuffle it once with a fixed seed. Every row needs its cluster and `"stage": 1`.
-`--save-generations` keeps the full answers the grader and the estimator read.
-Each task fixes its own sampling settings, listed in `TASKS` in
+The capture is the directory `results_<tag>_<model id with / as _>`; the tag,
+here `tm1x_q30b`, is how a pool spec names it. `--artifacts` gives each
+question its cluster from the fitted centroids, and `--shuffle` with the same
+seed for every model keeps the batch from arriving grouped by cluster. The
+generations keep the full answers the grader and the estimator read. Each task
+fixes its own sampling settings, listed in `TASKS` in
 [`evaluate.py`](src/cre_router/evaluate.py). `--max-model-len` must cover the
 input plus the generation cap, 40,960 tokens for AIME and the thinking TeleMath
 tasks.
 
-`cre stats` then builds the statistics file `cre fit` reads from the saved
-captures. A pool spec in [`configs/pools/`](configs/pools) names the capture
-behind each model:
+`cre stats` then prices each cluster from the captures and writes the
+statistics file `cre fit` reads. A pool spec in
+[`configs/pools/`](configs/pools) names the capture behind each model:
 
 ```bash
 cre stats --pool configs/pools/telemath_1xA100_wholetrain_Nov2026.json \
-    --captures <captures dir> --out stats/telemath_stats_1xA100_wholetrain_Nov2026.json
+    --captures captures --out stats/telemath_stats_1xA100_wholetrain_Nov2026.json
 ```
 
 ### Estimators (Stage 2)
 
 Each gated model has its own estimator, a ModernBERT-base classifier trained on
-that model's graded answers to the training questions. `cre qe-data` builds its
-data from the generations `cre evaluate` saved. In `cre qe-train`, 5-fold
-cross-validation, with folds split by question so that no question is in two
-folds, chooses the number of epochs, and the final model then trains on every
-answer:
+that model's graded answers to the training questions, all five runs. `cre qe-data`
+builds its data from the generations of the model's training capture. `cre
+qe-train` then chooses the number of epochs by 5-fold cross-validation, with
+every answer to one question in the same fold, and trains the final model on
+every answer for that many epochs. No test answer is read. Its defaults are the
+paper's settings: learning rate 2e-5, an effective batch of 64, class weights,
+up to 10 epochs, the last 1,000 words of each answer, and seed 42.
 
 ```bash
-cre qe-data --task telemath --out qe-data/telemath-e2b \
-    --train <Gemma4-E2B train *_generations.jsonl> --test <test *_generations.jsonl>
-cre qe-train --dataset qe-data/telemath-e2b --train-split train --output-dir qe-telemath-e2b \
-    --cv-folds 5 --group-column question --seed 42 \
-    --learning-rate 2e-5 --epochs 10 --batch-size 64 --max-length 4096 --grad-accum 4
+cre qe-data --task telemath_nothink --out qe-data/telemath-e2b \
+    --train captures/results_tm1x_e2b_google_gemma-4-E2B-it/*_generations.jsonl
+cre qe-train --dataset qe-data/telemath-e2b --output-dir qe-telemath-e2b --grad-accum 4
 ```
 
-AIME and TeleMath use `--max-length 4096 --grad-accum 4`; TeleQnA, whose answers
-are short, uses `--max-length 512 --grad-accum 1`. Efficient ModernBERT training
-needs `flash-attn`, see [Pinned environment](#pinned-environment).
+AIME and TeleMath use the default `--max-length 4096`, with `--grad-accum 4` on
+a 48 GB card; TeleQnA, whose answers are short, uses `--max-length 512`. Each
+estimator's training data is released in
+[`ymoslem/cre-router-estimator-data`](https://huggingface.co/datasets/ymoslem/cre-router-estimator-data),
+one configuration per estimator, and `cre qe-train --dataset
+ymoslem/cre-router-estimator-data --dataset-config tm1x_e2b` trains from it.
+Efficient ModernBERT training needs `flash-attn`, see
+[Pinned environment](#pinned-environment).
+
+### Serving the routings on the test split
+
+Each fitted routing is served as deployed: every model receives exactly the
+test questions routed to it, as one batch, and the strong model then receives
+its own clusters together with each run's escalations. `cre batches` writes
+these batches and the routing spec `cre compose` reads:
+
+```bash
+cre fit --stats stats/telemath_stats_1xA100_wholetrain_Nov2026.json --rule cpt50 --output artifacts/tm-cpt50
+cre batches --router artifacts/tm-cpt50 --dataset Gemma4-E2B=data/telemath_test.jsonl ... \
+    --prefix tm1x --name tpot_cpt50 --out batches/
+# serve each Stage 1 batch with cre evaluate --one-batch --runs 5, then score the gated answers
+cre qe-score --classifier qe-telemath-e2b --task telemath_nothink \
+    --generations <the gated model's Stage 1 *_generations.jsonl> --out scores/e2b.jsonl
+cre batches --router artifacts/tm-cpt50 --dataset Gemma4-E2B=data/telemath_test.jsonl ... \
+    --prefix tm1x --name tpot_cpt50 --out batches/ --probs scores/e2b.jsonl
+# serve each strong batch once with cre evaluate --one-batch --runs 1
+cre compose --routing batches/tpot_cpt50_routing.json --captures captures --probs scores/e2b.jsonl
+```
+
+`--dataset` names, for every model the routing uses, the test questions as that
+model is prompted. Each batch `batches/<tag>.jsonl` is served with
+`--results-dir captures/results_<tag>_<model id with / as _>`, so `cre compose`
+finds it by its tag. Strong batch `r` holds run `r`'s escalations and is served
+once, so each Stage 1 + 2 run pairs one efficient run with its own escalations.
 
 ## Released artifacts
 

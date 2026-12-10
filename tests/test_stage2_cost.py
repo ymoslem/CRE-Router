@@ -15,7 +15,8 @@ import pytest
 from cre_router.routing import (estimate_stage2_cost, error_tol_from_stats, models_from_stats,
                                 select_lambda, stage2_plan)
 
-CONFIGS = Path(__file__).parents[1] / "configs"
+#: Measured per-cluster statistics, frozen as fixtures for the cost estimate.
+CONFIGS = Path(__file__).parent / "fixtures"
 
 #: (stats file, cost term, budget in ms, added TPOT ms, added E2EL s, E2EL digits)
 REPORTED = [
