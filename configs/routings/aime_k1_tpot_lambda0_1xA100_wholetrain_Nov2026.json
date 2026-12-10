@@ -1,0 +1,17 @@
+{
+ "name": "AIME, TPOT, lambda = 0, 1 x A100, no-clustering ablation (k = 1)",
+ "_basis": "AIME test split, 90 questions, 1 x A100 80 GB, vLLM 0.19.0, prefix caching off, concurrency 32; each model serves the queries routed to it as one batch",
+ "tiers": {
+  "Qwen3-30B-A3B": "cvb_s1_aime1x_q30b_c012"
+ },
+ "assign": {
+  "0": "Qwen3-30B-A3B",
+  "1": "Qwen3-30B-A3B",
+  "2": "Qwen3-30B-A3B"
+ },
+ "runs": 5,
+ "basis": "per_model",
+ "served": {
+  "Qwen3-30B-A3B": "cvb_s1_aime1x_q30b_c012"
+ }
+}

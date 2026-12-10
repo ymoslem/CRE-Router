@@ -1,0 +1,26 @@
+{
+ "name": "TeleQnA, TPOT, CPT(50%), 1 x A100, CRE-Router",
+ "_basis": "TeleQnA test split, 1000 questions, 1 x A100 80 GB, vLLM 0.19.0, prefix caching off, concurrency 32; each model serves the queries routed to it as one batch",
+ "tiers": {
+  "Gemma4-26B": "cvb_s1_tq1x_26b_c1",
+  "Qwen3-4B": "cvb_s1_tq1x_q4bi_c0"
+ },
+ "assign": {
+  "0": "Qwen3-4B",
+  "1": "Gemma4-26B"
+ },
+ "gated": {
+  "0": "cvb_s12_tq1x_26b_135789105d"
+ },
+ "strong": "Gemma4-26B",
+ "tau": 0.5,
+ "runs": 5,
+ "basis": "per_model",
+ "served": {},
+ "strong_batch": "cvb_s12_tq1x_26b_135789105d",
+ "strong_runs": 1,
+ "_probs": "accept probabilities: ymoslem/cre-decision-scores, config estimator_scores",
+ "probs_sources": [
+  "probs_cvb/r2/cvb_s1_tq1x_q4bi_c0.jsonl"
+ ]
+}

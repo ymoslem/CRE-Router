@@ -1,0 +1,196 @@
+{
+ "_note": "Per-cluster training statistics for the telemath pool on 1 x A100 SXM 80 GB, concurrency 32, vLLM 0.19.0, prefix caching off, each model at a pinned revision. Every model served the whole training split as one batch in a fixed random order, so each cluster's error and cost are the means of its own requests under the load of the whole set, the same load a deployed model carries. Replaces the per-cluster batches of telemath_1xA100_Sep2026.",
+ "basis": "1 x A100 SXM 80 GB, concurrency 32, whole training split as one batch, prefix caching off",
+ "vllm_version": "0.19.0",
+ "error_tol": 0.001,
+ "cluster_sizes": {
+  "0": 105,
+  "1": 194
+ },
+ "models": {
+  "Gemma4-26B-A4B": {
+   "errors": {
+    "0": 0.28,
+    "1": 0.340206
+   },
+   "cluster_tpot_ms": {
+    "0": 27.601772,
+    "1": 27.567389
+   },
+   "cluster_ttft_ms": {
+    "0": 112.987079,
+    "1": 109.758883
+   },
+   "cluster_e2el_ms": {
+    "0": 30931.788431,
+    "1": 37677.557934
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-26B-A4B-think": {
+   "errors": {
+    "0": 0.281905,
+    "1": 0.290722
+   },
+   "cluster_tpot_ms": {
+    "0": 40.248445,
+    "1": 40.218141
+   },
+   "cluster_ttft_ms": {
+    "0": 147.50536,
+    "1": 143.037567
+   },
+   "cluster_e2el_ms": {
+    "0": 431039.580257,
+    "1": 574401.103537
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E2B": {
+   "errors": {
+    "0": 0.377143,
+    "1": 0.694845
+   },
+   "cluster_tpot_ms": {
+    "0": 8.460588,
+    "1": 8.433339
+   },
+   "cluster_ttft_ms": {
+    "0": 51.158418,
+    "1": 49.192395
+   },
+   "cluster_e2el_ms": {
+    "0": 10814.191386,
+    "1": 14417.519864
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E2B-think": {
+   "errors": {
+    "0": 0.390476,
+    "1": 0.652577
+   },
+   "cluster_tpot_ms": {
+    "0": 8.648699,
+    "1": 8.680773
+   },
+   "cluster_ttft_ms": {
+    "0": 51.784996,
+    "1": 50.514681
+   },
+   "cluster_e2el_ms": {
+    "0": 21694.952688,
+    "1": 25536.240237
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E4B": {
+   "errors": {
+    "0": 0.337143,
+    "1": 0.580412
+   },
+   "cluster_tpot_ms": {
+    "0": 12.476578,
+    "1": 12.477904
+   },
+   "cluster_ttft_ms": {
+    "0": 69.621837,
+    "1": 68.066885
+   },
+   "cluster_e2el_ms": {
+    "0": 14925.6254,
+    "1": 19732.026329
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E4B-think": {
+   "errors": {
+    "0": 0.339048,
+    "1": 0.564948
+   },
+   "cluster_tpot_ms": {
+    "0": 13.166716,
+    "1": 13.205462
+   },
+   "cluster_ttft_ms": {
+    "0": 73.334074,
+    "1": 72.119102
+   },
+   "cluster_e2el_ms": {
+    "0": 28685.44526,
+    "1": 35441.134865
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Qwen3-4B-Instruct-2507": {
+   "errors": {
+    "0": 0.377143,
+    "1": 0.536082
+   },
+   "cluster_tpot_ms": {
+    "0": 18.192116,
+    "1": 18.14437
+   },
+   "cluster_ttft_ms": {
+    "0": 91.444666,
+    "1": 88.309422
+   },
+   "cluster_e2el_ms": {
+    "0": 38729.386735,
+    "1": 57100.270663
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Qwen3-4B-Thinking-2507": {
+   "errors": {
+    "0": 0.268571,
+    "1": 0.487629
+   },
+   "cluster_tpot_ms": {
+    "0": 33.120066,
+    "1": 33.326783
+   },
+   "cluster_ttft_ms": {
+    "0": 151.224079,
+    "1": 147.967972
+   },
+   "cluster_e2el_ms": {
+    "0": 234703.017457,
+    "1": 347530.483322
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Qwen3-30B-A3B-Thinking-2507": {
+   "errors": {
+    "0": 0.215238,
+    "1": 0.320619
+   },
+   "cluster_tpot_ms": {
+    "0": 30.223729,
+    "1": 30.299597
+   },
+   "cluster_ttft_ms": {
+    "0": 167.369246,
+    "1": 164.923043
+   },
+   "cluster_e2el_ms": {
+    "0": 147873.245166,
+    "1": 229442.383816
+   },
+   "vllm_version": "0.19.0"
+  }
+ },
+ "scorer_version": 3,
+ "built_from": {
+  "Gemma4-26B-A4B": "cvb_train_tm1x_26b",
+  "Gemma4-26B-A4B-think": "cvb_train_tm1x_26bthink",
+  "Gemma4-E2B": "cvb_train_tm1x_e2b",
+  "Gemma4-E2B-think": "cvb_train_tm1x_e2bthink",
+  "Gemma4-E4B": "cvb_train_tm1x_e4b",
+  "Gemma4-E4B-think": "cvb_train_tm1x_e4bthink",
+  "Qwen3-4B-Instruct-2507": "cvb_train_tm1x_q4bi",
+  "Qwen3-4B-Thinking-2507": "cvb_train_tm1x_q4bt",
+  "Qwen3-30B-A3B-Thinking-2507": "cvb_train_tm1x_q30b"
+ },
+ "clusters_from": "telemath_train_k2.jsonl, the TeleMath training questions with their k = 2 clusters"
+}

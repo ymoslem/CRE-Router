@@ -27,9 +27,13 @@ ALIAS = {"Q30B": "Qwen3-30B-A3B-Thinking-2507", "E2B": "Gemma4-E2B", "26B": "Gem
 def _fit_inputs(path: Path):
     bench, *_rest = path.stem.split("_")
     term = "e2el" if "_e2el_" in path.stem else "tpot"
-    cards = next(p for p in path.stem.split("_") if p.endswith("A100"))
-    date = path.stem.rsplit("_", 1)[-1]
-    stats = json.loads((CONFIGS / f"{bench}_stats_{cards}_{date}.json").read_text())
+    parts = path.stem.split("_")
+    # The stats file shares the spec's basis suffix: `<cards>_<date>` or `<cards>_wholetrain_<date>`;
+    # a routing fitted on k = 2 clusters reads the k = 2 stats.
+    suffix = "_".join(parts[next(i for i, p in enumerate(parts) if p.endswith("A100")):])
+    if parts[1] == "k2":
+        suffix = suffix.replace("_wholetrain_", "_wholetrain_k2_")
+    stats = json.loads((CONFIGS / f"{bench}_stats_{suffix}").with_suffix(".json").read_text())
     return models_from_stats(stats, term)
 
 

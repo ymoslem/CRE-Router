@@ -1,0 +1,30 @@
+{
+ "name": "TeleMath, TPOT, CPT(80%), 2 x A100, CRE-Router",
+ "_basis": "TeleMath test split, 201 questions, 2 x A100 80 GB, vLLM 0.19.0, prefix caching off, concurrency 32; each model serves the queries routed to it as one batch",
+ "tiers": {
+  "Gemma4-26B-A4B": "cvb_s1_tm2x_26b_c023",
+  "Gemma4-E4B-think": "cvb_s1_tm2x_e4bthink_c1"
+ },
+ "assign": {
+  "0": "Gemma4-26B-A4B",
+  "1": "Gemma4-E4B-think",
+  "2": "Gemma4-26B-A4B",
+  "3": "Gemma4-26B-A4B"
+ },
+ "gated": {
+  "1": "cvb_s12_tm2x_26b_5df0746153"
+ },
+ "strong": "Gemma4-26B-A4B",
+ "tau": 0.5,
+ "runs": 5,
+ "basis": "per_model",
+ "served": {
+  "Gemma4-26B-A4B": "cvb_s1_tm2x_26b_c023"
+ },
+ "strong_batch": "cvb_s12_tm2x_26b_5df0746153",
+ "strong_runs": 1,
+ "_probs": "accept probabilities: ymoslem/cre-decision-scores, config estimator_scores",
+ "probs_sources": [
+  "probs_cvb/r2/cvb_s1_tm2x_e4bthink_c1.jsonl"
+ ]
+}
