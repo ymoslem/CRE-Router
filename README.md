@@ -183,6 +183,9 @@ vllm serve WeiboAI/VibeThinker-1.5B --port 8000 --max-model-len 42000 --no-enabl
 Then, in another terminal:
 
 ```bash
+# 0. fetch the training split
+python data/download.py --dataset ymoslem/AIME-clustered --split train --output data/aime_train.jsonl
+
 # 1. embed and cluster the training queries
 cre cluster --input data/aime_train.jsonl --output artifacts/aime
 

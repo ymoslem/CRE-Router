@@ -170,7 +170,7 @@ mkdir -p stats
 for pool in aime_1xA100 aime_2xA100 teleqna_1xA100 teleqna_2xA100 telemath_1xA100 telemath_2xA100; do
   bench=${pool%%_*}; rest=${pool#*_}
   cre stats --pool configs/pools/${pool}_wholetrain_Nov2026.json --dataset hub/captures \
-      --out stats/${bench}_stats_${rest}_wholetrain_Nov2026.json
+      --out stats/${bench}_stats_${rest}_wholetrain_Nov2026.json --overwrite
   cmp stats/${bench}_stats_${rest}_wholetrain_Nov2026.json configs/${bench}_stats_${rest}_wholetrain_Nov2026.json
 done
 ```
@@ -267,7 +267,8 @@ Each model serves the whole training split as one batch, five times:
 
 ```bash
 cre evaluate --one-batch --task telemath --model Qwen/Qwen3-30B-A3B-Thinking-2507-FP8 \
-    --dataset data/telemath_train_shuffled.jsonl --runs 5 --save-generations
+    --dataset data/telemath_train_shuffled.jsonl --runs 5 --save-generations \
+    --stats-out stats/telemath_onebatch_stats.json
 ```
 
 With `--one-batch`, `cre evaluate` serves the file in the row order given, so
@@ -311,7 +312,7 @@ needs `flash-attn`, see [Pinned environment](#pinned-environment).
 ## Released artifacts
 
 Everything is public on the Hugging Face Hub, in the collection
-<https://huggingface.co/collections/ymoslem/routing-69345f4ec99a9a10eb7dcb94>.
+<https://huggingface.co/collections/ymoslem/cre-router>.
 
 | purpose | HF Hub ID |
 | --- | --- |

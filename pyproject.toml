@@ -46,6 +46,7 @@ eval = [
 ]
 data = [
   "pyarrow>=14",
+  "datasets>=3.0",
 ]
 full = ["cre-router[qe,serve,eval,data]"]
 dev = ["pytest>=8.0", "fastapi>=0.115", "httpx>=0.27", "pyarrow>=14"]

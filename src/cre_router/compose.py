@@ -161,7 +161,8 @@ def load_accept_probs(path: str | Path, source_file: str | None = None
         import pyarrow.parquet as pq
         rows = pq.read_table(path).to_pylist()
         if source_file is None:
-            raise ValueError(f"{path.name} holds several dumps; pass source_file")
+            raise ValueError(f"{path.name} holds several dumps; choose one with source_file "
+                             "(--probs-source on the command line)")
         rows = [r for r in rows if r.get("source_file") == source_file]
         if not rows:
             raise ValueError(f"{path.name}: no rows from {source_file}")

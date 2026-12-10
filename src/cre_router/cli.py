@@ -164,9 +164,12 @@ def cmd_fit(args: argparse.Namespace) -> None:
               f"{point.accuracy:.1%}; its training cost sets the budget")
         target = rule_point_target(models, cluster_sizes, args.rule, error_tol,
                                    args.cost_conditioning)
-        print(f"  Stage 2 target of this routing: {target or 'none (it gates nothing)'}. "
-              f"If these are the full system's stats, the k = 1 ablation at this rule "
-              f"escalates there (pass it as --escalate-to when fitting the k = 1 stats)")
+        if target:
+            print(f"  Stage 2 target of this routing: {target}. If these are the full "
+                  f"system's stats, the k = 1 ablation at this rule escalates there "
+                  f"(pass it as --escalate-to when fitting the k = 1 stats)")
+        else:
+            print("  Stage 2 target of this routing: none (it gates nothing)")
     if args.selection == "exhaustive":
         # Every model, not only the Pareto-efficient ones: a model dominated within
         # the error tolerance can still be part of the most accurate routing.
@@ -284,6 +287,9 @@ def cmd_compose(args: argparse.Namespace) -> None:
         load = lambda tag: load_capture(tag, args.captures)  # noqa: E731
     if routing.gated and not args.probs:
         raise SystemExit("this routing gates clusters, so it needs --probs")
+    if args.probs and not routing.gated:
+        print("note: this routing gates nothing, so --probs is not read", file=sys.stderr)
+        args.probs = None
     if (args.probs and not args.probs_source and routing.probs_sources
             and all(str(p).endswith(".parquet") for p in args.probs)):
         # The routing names the dumps it reads: take each from the parquet.
