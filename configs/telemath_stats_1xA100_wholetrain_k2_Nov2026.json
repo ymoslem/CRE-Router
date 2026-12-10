@@ -192,5 +192,5 @@
   "Qwen3-4B-Thinking-2507": "cvb_train_tm1x_q4bt",
   "Qwen3-30B-A3B-Thinking-2507": "cvb_train_tm1x_q30b"
  },
- "clusters_from": "telemath_train_k2.jsonl, the TeleMath training questions with their k = 2 clusters"
+ "clusters_from": "configs/clusters/telemath_train_k2.jsonl"
 }

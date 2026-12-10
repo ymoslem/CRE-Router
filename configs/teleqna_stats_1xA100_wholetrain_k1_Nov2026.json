@@ -1,0 +1,79 @@
+{
+ "_note": "No-clustering ablation (k = 1) of configs/teleqna_stats_1xA100_wholetrain_Nov2026.json: every training question in cluster 0, each per-cluster field its cluster-size-weighted mean, from cre_router.stats.one_cluster.",
+ "basis": "1 x A100 SXM 80 GB, concurrency 32, whole training split as one batch, prefix caching off",
+ "vllm_version": "0.19.0",
+ "error_tol": 0.001,
+ "cluster_sizes": {
+  "0": 9000
+ },
+ "models": {
+  "Qwen3-4B": {
+   "errors": {
+    "0": 0.310799771
+   },
+   "cluster_tpot_ms": {
+    "0": 10.641042219000001
+   },
+   "cluster_ttft_ms": {
+    "0": 42.486190028
+   },
+   "cluster_e2el_ms": {
+    "0": 472.05910246
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E2B": {
+   "errors": {
+    "0": 0.360622413
+   },
+   "cluster_tpot_ms": {
+    "0": 8.446320043
+   },
+   "cluster_ttft_ms": {
+    "0": 36.423673666999996
+   },
+   "cluster_e2el_ms": {
+    "0": 333.348374896
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-E4B": {
+   "errors": {
+    "0": 0.310488718
+   },
+   "cluster_tpot_ms": {
+    "0": 13.686984139000002
+   },
+   "cluster_ttft_ms": {
+    "0": 49.379325290999994
+   },
+   "cluster_e2el_ms": {
+    "0": 540.581937927
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Gemma4-26B": {
+   "errors": {
+    "0": 0.24151102699999996
+   },
+   "cluster_tpot_ms": {
+    "0": 30.38388978
+   },
+   "cluster_ttft_ms": {
+    "0": 98.740874539
+   },
+   "cluster_e2el_ms": {
+    "0": 1498.7305033199998
+   },
+   "vllm_version": "0.19.0"
+  }
+ },
+ "scorer_version": 3,
+ "built_from": {
+  "Qwen3-4B": "cvb_train_tq1x_q4bi",
+  "Gemma4-E2B": "cvb_train_tq1x_e2b",
+  "Gemma4-E4B": "cvb_train_tq1x_e4b",
+  "Gemma4-26B": "cvb_train_tq1x_26b"
+ },
+ "k1_from": "configs/teleqna_stats_1xA100_wholetrain_Nov2026.json"
+}

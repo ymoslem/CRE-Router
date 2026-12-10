@@ -1,0 +1,47 @@
+{
+ "_note": "No-clustering ablation (k = 1) of configs/aime_stats_1xA100_wholetrain_Nov2026.json: every training question in cluster 0, each per-cluster field its cluster-size-weighted mean, from cre_router.stats.one_cluster.",
+ "basis": "1 x A100 SXM 80 GB, concurrency 32, whole training split as one batch, prefix caching off",
+ "vllm_version": "0.19.0",
+ "error_tol": 0.001,
+ "cluster_sizes": {
+  "0": 921
+ },
+ "models": {
+  "VibeThinker-1.5B": {
+   "errors": {
+    "0": 0.13116172747014115
+   },
+   "cluster_tpot_ms": {
+    "0": 13.060734642779586
+   },
+   "cluster_ttft_ms": {
+    "0": 79.80324312269273
+   },
+   "cluster_e2el_ms": {
+    "0": 177675.2330228024
+   },
+   "vllm_version": "0.19.0"
+  },
+  "Qwen3-30B-A3B": {
+   "errors": {
+    "0": 0.053854304017372415
+   },
+   "cluster_tpot_ms": {
+    "0": 41.46670046145495
+   },
+   "cluster_ttft_ms": {
+    "0": 237.38322607709011
+   },
+   "cluster_e2el_ms": {
+    "0": 554575.9452879794
+   },
+   "vllm_version": "0.19.0"
+  }
+ },
+ "scorer_version": 3,
+ "built_from": {
+  "VibeThinker-1.5B": "cvb_train_aime1x_vibe",
+  "Qwen3-30B-A3B": "cvb_train_aime1x_q30b"
+ },
+ "k1_from": "configs/aime_stats_1xA100_wholetrain_Nov2026.json"
+}

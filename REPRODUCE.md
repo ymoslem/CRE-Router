@@ -103,6 +103,36 @@ statistics with `--budget`:
 cre fit --stats configs/telemath_stats_2xA100_wholetrain_Nov2026.json --budget <B from 1xA100>
 ```
 
+**The clustering ablations.** The no-clustering ablation (k = 1) and the
+TeleMath routings on two clusters (k = 2) are fitted at the full system's
+budget, the B that `cre fit --rule` prints for the k = 4 statistics. A k = 1
+routing serves one model and escalates to the full system's Stage 2 target,
+which `--escalate-to` passes on; a k = 2 routing plans its own Stage 2:
+
+```bash
+cre fit --stats configs/telemath_stats_1xA100_wholetrain_Nov2026.json --rule cpt50
+cre fit --stats configs/telemath_stats_1xA100_wholetrain_k1_Nov2026.json --budget <B> \
+    --escalate-to <Stage 2 target>
+cre fit --stats configs/telemath_stats_1xA100_wholetrain_k2_Nov2026.json --budget <B>
+```
+
+The k = 1 statistics, `<benchmark>_stats_<cards>_wholetrain_k1_Nov2026.json`,
+are the k = 4 statistics averaged over clusters by
+`cre_router.stats.one_cluster`, so a single model costs exactly what the k = 4
+statistics give it. Re-measuring them from the captures agrees only to the
+stored precision, which can put the model a rounding error over a budget equal
+to its own cost. The k = 2 statistics are rebuilt from the captures with the
+cluster of each training question in
+[`configs/clusters/telemath_train_k2.jsonl`](configs/clusters/telemath_train_k2.jsonl):
+
+```bash
+cre stats --pool configs/pools/telemath_1xA100_wholetrain_Nov2026.json --dataset hub/captures \
+    --clusters configs/clusters/telemath_train_k2.jsonl --out stats/telemath_stats_1xA100_wholetrain_k2_Nov2026.json
+```
+
+[`tests/test_ablation_refit.py`](tests/test_ablation_refit.py) refits all 30
+k = 1 and k = 2 routing specs this way.
+
 **Stage 2 cost estimated before deployment.** The budget bounds Stage 1, and
 Stage 2 adds to it. `estimate_stage2_cost` computes what Stage 2 adds to TPOT and
 E2EL from the training statistics alone, assuming each gated cluster escalates
