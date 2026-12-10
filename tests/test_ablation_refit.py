@@ -62,7 +62,19 @@ def test_ablation_refits_to_spec(path: Path, tmp_path: Path, capsys):
 @pytest.mark.parametrize("path", sorted(CONFIGS.glob("*_wholetrain_k1_Nov2026.json")),
                          ids=lambda p: p.stem)
 def test_k1_stats_are_one_cluster_of_the_full_stats(path: Path):
+    # Python 3.12's sum() compensates rounding, so the means can differ in the
+    # last bit from the 3.11 build of these files; the refits above are exact.
     k1 = json.loads(path.read_text())
     expected = one_cluster(json.loads((CONFIGS.parent / k1["k1_from"]).read_text()))
-    assert k1["models"] == expected["models"]
     assert k1["cluster_sizes"] == expected["cluster_sizes"]
+    assert k1["models"].keys() == expected["models"].keys()
+    for name, entry in k1["models"].items():
+        assert entry.keys() == expected["models"][name].keys()
+        for key, value in entry.items():
+            want = expected["models"][name][key]
+            if isinstance(value, dict):
+                assert value.keys() == want.keys()
+                for c in value:
+                    assert value[c] == pytest.approx(want[c], rel=1e-12), (name, key, c)
+            else:
+                assert value == want, (name, key)
