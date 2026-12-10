@@ -304,12 +304,16 @@ and config the same way once you see the shape of it.
 
    TeleQnA and TeleMath configs,
    [`example_config_teleqna.yaml`](src/cre_router/server/example_config_teleqna.yaml)
-   and [`example_config_telemath.yaml`](src/cre_router/server/example_config_telemath.yaml),
-   are also provided, and
+   and [`example_config_telemath.yaml`](src/cre_router/server/example_config_telemath.yaml)
+   (the E2EL cost term), are also provided, and
    [`example_config_telemath_tpot.yaml`](src/cre_router/server/example_config_telemath_tpot.yaml)
-   serves the TeleMath routing at a TPOT budget of 25 ms. A model's `params` in
-   the config are laid over each request sent to it, which is how a config sets
-   the paper's sampling and turns Gemma 4's reasoning on or off.
+   serves the TeleMath routing under the TPOT cost term. Each config's header gives
+   the `cre fit` command that writes its routing. A model's `params` in the config
+   are laid over each request sent to it, which is how a config sets the paper's
+   sampling and turns Gemma 4's reasoning on or off. An estimator is read from
+   `checkpoint`, a Hub repository or local folder, and `subfolder` names one
+   estimator inside a repository that holds several, such as
+   [`ymoslem/cre-router-estimators-cv`](https://huggingface.co/ymoslem/cre-router-estimators-cv).
 
 4. Send a standard chat-completions request to the router on port 4000, not to
    a vLLM backend. The endpoint is OpenAI-compatible, so an existing client
@@ -455,7 +459,8 @@ cre-router/
 │       ├── app.py               HTTP endpoint, /stats, decision log
 │       ├── example_config_aime24.yaml    serving config (AIME)
 │       ├── example_config_teleqna.yaml   serving config (TeleQnA)
-│       └── example_config_telemath.yaml  serving config (TeleMath, E2EL routing)
+│       ├── example_config_telemath.yaml  serving config (TeleMath, E2EL routing)
+│       └── example_config_telemath_tpot.yaml  serving config (TeleMath, TPOT routing)
 ├── configs/                     per-cluster stats for `cre fit`
 │   ├── pools/                   pool specs for `cre stats`
 │   └── routings/                routing specs for `cre compose`

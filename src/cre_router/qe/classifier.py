@@ -68,6 +68,7 @@ class QEClassifier:
         max_length: int = 4096,
         device: str | None = None,
         dtype: str = "bfloat16",
+        subfolder: str = "",
     ):
         import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
@@ -76,9 +77,15 @@ class QEClassifier:
         self.accept_threshold = accept_threshold
         self.max_length = max_length
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-        self.tokenizer = AutoTokenizer.from_pretrained(base_tokenizer or model_name)
+        # ``subfolder`` picks one checkpoint from a repository that holds several, such
+        # as ymoslem/cre-router-estimators-cv; ``base_tokenizer`` is read as given.
+        if base_tokenizer:
+            self.tokenizer = AutoTokenizer.from_pretrained(base_tokenizer)
+        else:
+            self.tokenizer = AutoTokenizer.from_pretrained(model_name, subfolder=subfolder)
         self.model = AutoModelForSequenceClassification.from_pretrained(
             model_name,
+            subfolder=subfolder,
             num_labels=2,
             dtype=getattr(torch, dtype) if self.device != "cpu" else torch.float32,
         )

@@ -247,3 +247,35 @@ class TestBackendPayload:
             for name, spec in cfg["models"].items():
                 assert {"litellm_model", "api_base"} <= set(spec), (path.name, name)
                 assert isinstance(spec.get("params", {}), dict), (path.name, name)
+
+
+def test_qe_classifier_reads_a_checkpoint_from_a_subfolder(monkeypatch):
+    """A checkpoint inside a repository folder is read with that subfolder."""
+    pytest = __import__("pytest")
+    transformers = pytest.importorskip("transformers")
+    pytest.importorskip("torch")
+    from cre_router.qe import QEClassifier
+
+    calls = {}
+
+    class _Model:
+        def eval(self):
+            return self
+
+        def to(self, _device):
+            return self
+
+    def model_from(name, **kw):
+        calls["model"] = (name, kw.get("subfolder"))
+        return _Model()
+
+    def tokenizer_from(name, **kw):
+        calls["tokenizer"] = (name, kw.get("subfolder"))
+        return object()
+
+    monkeypatch.setattr(transformers.AutoModelForSequenceClassification, "from_pretrained", model_from)
+    monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", tokenizer_from)
+    QEClassifier("org/estimators", subfolder="tm1x_e2b", device="cpu")
+    assert calls == {"model": ("org/estimators", "tm1x_e2b"), "tokenizer": ("org/estimators", "tm1x_e2b")}
+    QEClassifier("org/estimators", subfolder="tm1x_e2b", base_tokenizer="org/base", device="cpu")
+    assert calls["tokenizer"] == ("org/base", None) and calls["model"] == ("org/estimators", "tm1x_e2b")

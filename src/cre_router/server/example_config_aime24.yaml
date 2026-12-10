@@ -1,10 +1,13 @@
-# Example serving config for the paper's AIME system on 1 x A100.
+# Example serving config for the paper's AIME system on 1 x A100, at the operating point CPT(50%).
+#
+# At CPT(50%), `cre fit` routes C1 to VibeThinker-1.5B and C0 and C2 to Qwen3-30B-A3B-Thinking.
+# Its Stage 2 plan gates C1 and escalates to Qwen3-30B.
 #
 # Prerequisites:
 #   1. `cre cluster` and `cre fit` have produced artifacts/aime/
-#      (centroids.npy + router.json with the routing table and lambda*):
-#      cre fit --stats configs/aime_stats_1xA100_Sep2026.json --budget 30 --output artifacts/aime
-#   2. One vLLM server per model. --max-model-len must cover input + the
+#      (centroids.npy and router.json with the routing table and the Stage 2 plan):
+#      cre fit --stats configs/aime_stats_1xA100_wholetrain_Nov2026.json --rule cpt50 --output artifacts/aime
+#   2. One vLLM server per model. --max-model-len must cover the input and the
 #      40,960-token AIME generation, or long chains of thought get truncated:
 #      vllm serve WeiboAI/VibeThinker-1.5B              --port 8001 --max-model-len 42000
 #      vllm serve Qwen/Qwen3-30B-A3B-Thinking-2507-FP8  --port 8002 --max-model-len 42000
@@ -19,25 +22,36 @@ artifacts_dir: artifacts/aime
 # decision_log: results/decisions.jsonl
 
 # Keys must match the model names used in the routing table (`cre fit` stats).
-# `litellm_model` is the LiteLLM model string for the vLLM server (the
-# `hosted_vllm/<model>` form), and `api_base` is where that server listens.
+# `params` are laid over every request sent to that model: the paper's sampling settings,
+# and Gemma 4's thinking switch, which vLLM reads from the chat template.
 models:
   VibeThinker-1.5B:
     litellm_model: hosted_vllm/WeiboAI/VibeThinker-1.5B
     api_base: http://127.0.0.1:8001/v1
+    params:
+      temperature: 0.6
+      top_p: 0.95
+      max_tokens: 40960
+      extra_body: {top_k: 20, min_p: 0}
   Qwen3-30B-A3B:
     litellm_model: hosted_vllm/Qwen/Qwen3-30B-A3B-Thinking-2507-FP8
     api_base: http://127.0.0.1:8002/v1
+    params:
+      temperature: 0.6
+      top_p: 0.95
+      max_tokens: 40960
+      extra_body: {top_k: 20, min_p: 0}
 
-# Stage 2: escalate VibeThinker's low-quality outputs to Qwen3-30B. The target
-# and the gated clusters are NOT configured here; `cre fit` stores them in the
-# artifacts. You only declare a QE classifier for each gated model.
+# Stage 2: the estimators are folders of ymoslem/cre-router-estimators-cv, each trained on
+# one model's answers to the training questions. A query is escalated unless the
+# estimator's accept probability exceeds accept_threshold.
 qe:
   enabled: true
   classifiers:
     VibeThinker-1.5B:
-      checkpoint: ymoslem/ModernBERT-base-AIME-24-25-26-router-qe-binary-vibethinker1.5b-5runs_1eval-10ep-lr5e-05
+      checkpoint: ymoslem/cre-router-estimators-cv
+      subfolder: aime1x_vibe
       base_tokenizer: answerdotai/ModernBERT-base
       accept_threshold: 0.5
       max_length: 4096
-    # Qwen3-30B-A3B is the strongest model, so it needs no classifier.
+    # Qwen3-30B is the escalation target, so it needs no estimator.

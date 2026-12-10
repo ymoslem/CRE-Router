@@ -1,13 +1,12 @@
-# Example serving config for the paper's TeleQnA system on 1 x A100.
+# Example serving config for the paper's TeleQnA system on 1 x A100, at the operating point CPT(50%).
 #
-# At B = 20 ms, `cre fit` routes C0 to Qwen3-4B and C1 to Gemma4-26B, so
-# those are the two models to serve. `cre fit` also plans Stage 2, never
-# configured by hand: it gates C0 and escalates to Gemma4-26B.
+# At CPT(50%), `cre fit` routes C0 to Qwen3-4B-Instruct and C1 to Gemma4-26B (thinking off).
+# Its Stage 2 plan gates C0 and escalates to Gemma4-26B.
 #
 # Prerequisites:
 #   1. `cre cluster` and `cre fit` have produced artifacts/teleqna/:
-#      cre fit --stats configs/teleqna_stats_1xA100_Oct2026.json --budget 20 --output artifacts/teleqna
-#   2. One vLLM server per model. --max-model-len must cover input + the
+#      cre fit --stats configs/teleqna_stats_1xA100_wholetrain_Nov2026.json --rule cpt50 --output artifacts/teleqna
+#   2. One vLLM server per model. --max-model-len must cover the input and the
 #      1,024-token TeleQnA generation:
 #      vllm serve Qwen/Qwen3-4B-Instruct-2507  --port 8001 --max-model-len 2048
 #      vllm serve google/gemma-4-26B-A4B-it    --port 8002 --max-model-len 2048
@@ -17,22 +16,36 @@
 artifacts_dir: artifacts/teleqna
 
 # Keys must match the model names used in the routing table (`cre fit` stats).
+# `params` are laid over every request sent to that model: the paper's sampling settings,
+# and Gemma 4's thinking switch, which vLLM reads from the chat template.
 models:
   Qwen3-4B:
     litellm_model: hosted_vllm/Qwen/Qwen3-4B-Instruct-2507
     api_base: http://127.0.0.1:8001/v1
+    params:
+      temperature: 0.7
+      top_p: 0.8
+      max_tokens: 1024
+      extra_body: {top_k: 20, min_p: 0}
   Gemma4-26B:
     litellm_model: hosted_vllm/google/gemma-4-26B-A4B-it
     api_base: http://127.0.0.1:8002/v1
+    params:
+      temperature: 0.7
+      top_p: 0.8
+      max_tokens: 1024
+      extra_body: {top_k: 20, min_p: 0, chat_template_kwargs: {enable_thinking: false}}
 
-# Stage 2: escalate Qwen3-4B's low-quality outputs to Gemma4-26B.
-# TeleQnA completions are short, so max_length is 512 (vs 4096 for AIME).
+# Stage 2: the estimators are folders of ymoslem/cre-router-estimators-cv, each trained on
+# one model's answers to the training questions. A query is escalated unless the
+# estimator's accept probability exceeds accept_threshold.
 qe:
   enabled: true
   classifiers:
     Qwen3-4B:
-      checkpoint: ymoslem/ModernBERT-base-TeleQnA-router-qe-classifier-binary-10ep-lr2e-05-qwen4bi-1xA100-5runs-261012
+      checkpoint: ymoslem/cre-router-estimators-cv
+      subfolder: tq1x_q4bi
       base_tokenizer: answerdotai/ModernBERT-base
       accept_threshold: 0.5
       max_length: 512
-    # Gemma4-26B is the strongest served model, so it needs no classifier.
+    # Gemma4-26B is the escalation target, so it needs no estimator.

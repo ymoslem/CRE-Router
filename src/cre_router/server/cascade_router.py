@@ -253,6 +253,7 @@ class CascadeRouter:
             for model_name, spec in (qe_cfg.get("classifiers") or {}).items():
                 classifier = QEClassifier(
                     model_name=spec["checkpoint"],
+                    subfolder=spec.get("subfolder", ""),
                     base_tokenizer=spec.get("base_tokenizer"),
                     accept_threshold=spec.get("accept_threshold", 0.5),
                     max_length=spec.get("max_length", 4096),
